@@ -1427,6 +1427,7 @@ class PiModule:
                 "cables": self._serialize_cables(),
                 "modulators": self._serialize_modulators(),
                 "pi_modules": self.list_pi_modules(),
+                "brain": self.brain_bridge.get_control_snapshot() if hasattr(self, "brain_bridge") else {},
             }
 
     def apply_control(
@@ -1532,7 +1533,9 @@ class PiModule:
                             weights[r_i][c_i] = max(-1.0, min(1.0, cur_w + float(delta)))
 
         if hasattr(self, "cell_manager"):
-            node_local.extend(self.cell_manager.collect_node_telemetry())
+            with self._lock:
+                self.cell_manager.sync_virtual_nodes(self.net.nodes, node_local)
+            node_local = self.cell_manager.collect_node_telemetry()
             if snap.get("mode") in {"co-pilot", "autonomous"}:
                 self.cell_manager.dispatch_control({
                     "goal_profile": snap.get("goal_profile"),

@@ -5,7 +5,7 @@ from plugins.synapsCell.pi.pi_cell import SynapsPiCell
 
 
 class SynapsCellManager:
-    """Verwaltet Hardware-Zellen (synapsESP, synapsPI) für synapsNeuro & synapsBrain."""
+    """Verwaltet virtuelle und physische Zellen (synapsESP, synapsPI) für synapsNeuro & synapsBrain."""
 
     def __init__(self) -> None:
         self.cells: dict[str, SynapsCell] = {}
@@ -15,6 +15,27 @@ class SynapsCellManager:
         pi = SynapsPiCell("synapsPI-1", transport="serial/cv")
         self.cells[esp.cell_id] = esp
         self.cells[pi.cell_id] = pi
+
+    def sync_virtual_nodes(self, nodes: dict[str, Any], telemetry_rows: list[dict[str, Any]]) -> None:
+        """Spiegelt virtuelle Nodes aus dem zentralen Simulator als Zellen und speist deren Live-Werte ein."""
+        t_by_id = {str(r.get("node_id")): r for r in telemetry_rows if r.get("node_id")}
+        for nid, node in nodes.items():
+            nid_str = str(nid)
+            role_raw = (getattr(node, "role", "") or "").lower()
+            is_pi = "pi" in role_raw or nid_str.lower().startswith("synapspi")
+            if nid_str not in self.cells:
+                if is_pi:
+                    self.cells[nid_str] = SynapsPiCell(nid_str, transport="virtual/sim")
+                else:
+                    self.cells[nid_str] = SynapsEspCell(nid_str, transport="virtual/sim")
+            cell = self.cells[nid_str]
+            row = t_by_id.get(nid_str)
+            if row is not None:
+                if isinstance(cell, SynapsEspCell):
+                    cell.last_rms = float(row.get("out_rms", cell.last_rms))
+                    cell.last_saturation = float(row.get("saturation", cell.last_saturation))
+                elif isinstance(cell, SynapsPiCell):
+                    cell.last_trigger_rate = float(row.get("activity", cell.last_trigger_rate))
 
     def all_capabilities(self) -> list[dict[str, Any]]:
         return [c.capabilities() for c in self.cells.values()]
