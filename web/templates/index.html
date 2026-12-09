@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="utf-8" />
-  <title>synapsSIM – Live Monitor</title>
+  <title>synapsNeuro – Live Monitor</title>
   <style>
     :root {
       --bg: #0c1015;
@@ -345,7 +345,7 @@
 <body>
   <header>
     <div>
-      <h1>synapsSIM</h1>
+      <h1>synapsNeuro</h1>
       <div id="meta" style="font-size:0.86rem; color:var(--muted); margin-top:2px;">Lade...</div>
     </div>
     <div id="phaseBadge" class="phase-badge">PHASE: –</div>
@@ -2313,7 +2313,7 @@
       { key: 'LEVEL',   label: 'LEVEL',   unit: '%', min: 0, max: 100, step: 2, def: 70 }
     ];
 
-    const NODE_PARAMS_STORAGE_KEY = 'synapsSIM_node_params_v1';
+    const NODE_PARAMS_STORAGE_KEY = 'synapsNeuro_node_params_v1';
     const nodeParamStore = (() => {
       try { return JSON.parse(localStorage.getItem(NODE_PARAMS_STORAGE_KEY) || '{}'); } catch (_) { return {}; }
     })();
@@ -2576,7 +2576,7 @@
 
     onAddRoleChange();
 
-    const MIXER_STORAGE_KEY = 'synapsSIM_mixer_v1';
+    const MIXER_STORAGE_KEY = 'synapsNeuro_mixer_v1';
     const savedMixerState = (() => {
       try { return JSON.parse(localStorage.getItem(MIXER_STORAGE_KEY) || '{}'); } catch (_) { return {}; }
     })();
@@ -2611,7 +2611,7 @@
     restoreMixerControls();
 refreshSnaps();
 
-    const COLLAPSED_CARDS_KEY = 'synapsSIM_collapsed_cards_v1';
+    const COLLAPSED_CARDS_KEY = 'synapsNeuro_collapsed_cards_v1';
     const collapsedCards = new Set((() => {
       try { return JSON.parse(localStorage.getItem(COLLAPSED_CARDS_KEY) || '[]'); } catch (_) { return []; }
     })());
@@ -2925,7 +2925,7 @@ refreshSnaps();
         if (typeof populateEngines === 'function') await populateEngines();
         if (mEl) mEl.textContent = 'Lade /api/status...';
 
-    const COLLAPSED_CARDS_KEY = 'synapsSIM_collapsed_cards_v1';
+    const COLLAPSED_CARDS_KEY = 'synapsNeuro_collapsed_cards_v1';
     const collapsedCards = new Set((() => {
       try { return JSON.parse(localStorage.getItem(COLLAPSED_CARDS_KEY) || '[]'); } catch (_) { return []; }
     })());
@@ -2995,7 +2995,7 @@ refreshSnaps();
       });
     }
 
-    const UNIFIED_COLLAPSE_KEY = 'synapsSIM_unified_collapse_v2';
+    const UNIFIED_COLLAPSE_KEY = 'synapsNeuro_unified_collapse_v2';
     const unifiedState = (() => {
       try { return JSON.parse(localStorage.getItem(UNIFIED_COLLAPSE_KEY) || '{}'); } catch (_) { return {}; }
     })();

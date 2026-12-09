@@ -1,5 +1,5 @@
 import { createCvShaper } from './cv_util.js';
-// Portiert & optimiert aus synapsESP (engine_tectonic.cpp) für synapsSIM
+// Portiert & optimiert aus synapsESP (engine_tectonic.cpp) für synapsNeuro
 export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   const shapeCv = createCvShaper({ slewSec: 0.30, depth: 0.45, maxLfoHz: 2.0 });
   const noiseBuf = makeNoiseBuffer(audioCtx);

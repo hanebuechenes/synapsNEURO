@@ -1,11 +1,11 @@
 [Unit]
-Description=synapsSIM Neuronal Network Simulator
+Description=synapsNeuro Neuronal Network Simulator
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/synapsSIM
-ExecStart=/opt/synapsSIM/.venv/bin/python /opt/synapsSIM/service.py
+WorkingDirectory=/opt/synapsNeuro
+ExecStart=/opt/synapsNeuro/.venv/bin/python /opt/synapsNeuro/service.py
 Restart=always
 RestartSec=3
 

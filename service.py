@@ -12,7 +12,7 @@ from sim_core import SimClock, NeuronNode, NodeConfig, PatchNetwork, PatchCable,
 from storage.db import SimDatabase
 from web.app import create_app
 
-PI_MODULES_DIR = Path("/opt/synapsSIM/synaps_pi_modules")
+PI_MODULES_DIR = Path("/opt/synapsNeuro/synaps_pi_modules")
 
 
 @dataclass
@@ -44,8 +44,8 @@ class Modulator:
 class SynapsSimRunner:
     def __init__(
         self,
-        db_path: str = "/opt/synapsSIM/synaps_sim.db",
-        state_path: str = "/opt/synapsSIM/state.json",
+        db_path: str = "/opt/synapsNeuro/synaps_neuro.db",
+        state_path: str = "/opt/synapsNeuro/state.json",
         log_interval_sec: float = 2.0,
     ) -> None:
         self.clock = SimClock(rate_hz=20.0, time_scale=1.0, bpm=120.0)
@@ -108,7 +108,7 @@ class SynapsSimRunner:
             hw_shim.write_text(
                 '''"""Hardware-Adapter für synapsPI (MicroPython / EuroPi).
 
-In synapsSIM wird step() direkt vom Runner aufgerufen.
+In synapsNeuro wird step() direkt vom Runner aufgerufen.
 Auf der synapsPI-Hardware verbindest du Clock-In, CV-In und CV/Gate-Out
 mit denselben Methoden setup() und step(dt, clock_tick, cv_in, gate_in).
 """
@@ -1090,7 +1090,7 @@ class PiModule:
             tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
             tmp.replace(self.state_path)
         except Exception as err:
-            print(f"[synapsSIM] Warnung beim Speichern von {self.state_path}: {err}")
+            print(f"[synapsNeuro] Warnung beim Speichern von {self.state_path}: {err}")
 
     def _load_saved_state(self) -> bool:
         if not self.state_path.exists():
@@ -1165,7 +1165,7 @@ class PiModule:
             self._mod_counter = max(int(data.get("mod_counter", len(self._modulators))), len(self._modulators))
             return True
         except Exception as err:
-            print(f"[synapsSIM] Warnung beim Laden von {self.state_path}: {err}")
+            print(f"[synapsNeuro] Warnung beim Laden von {self.state_path}: {err}")
             return False
 
     def add_nodes(
@@ -1476,8 +1476,8 @@ class PiModule:
 
 def main() -> None:
     runner = SynapsSimRunner(
-        db_path="/opt/synapsSIM/synaps_sim.db",
-        state_path="/opt/synapsSIM/state.json",
+        db_path="/opt/synapsNeuro/synaps_neuro.db",
+        state_path="/opt/synapsNeuro/state.json",
         log_interval_sec=2.0,
     )
     worker = threading.Thread(target=runner.sim_loop, daemon=True)

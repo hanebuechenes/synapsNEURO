@@ -1,6 +1,6 @@
 """Hardware-Adapter für synapsPI (MicroPython / EuroPi).
 
-In synapsSIM wird step() direkt vom Runner aufgerufen.
+In synapsNeuro wird step() direkt vom Runner aufgerufen.
 Auf der synapsPI-Hardware verbindest du Clock-In, CV-In und CV/Gate-Out
 mit denselben Methoden setup() und step(dt, clock_tick, cv_in, gate_in).
 """

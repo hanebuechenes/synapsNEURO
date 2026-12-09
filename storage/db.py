@@ -6,7 +6,7 @@ import time
 
 
 class SimDatabase:
-    def __init__(self, db_path: str = "synaps_sim.db") -> None:
+    def __init__(self, db_path: str = "synaps_neuro.db") -> None:
         self.path = Path(db_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()

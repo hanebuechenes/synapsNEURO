@@ -1,4 +1,4 @@
-// 10 zusätzliche Auto-Patch-Methoden für synapsSIM
+// 10 zusätzliche Auto-Patch-Methoden für synapsNeuro
 
 function clamp(v, min, max) {
   if (!Number.isFinite(v)) return min;

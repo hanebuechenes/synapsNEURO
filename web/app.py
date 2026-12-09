@@ -72,7 +72,7 @@ class AddModulatorRequest(BaseModel):
 
 
 def create_app(runner) -> FastAPI:
-    app = FastAPI(title="synapsSIM Live Monitor")
+    app = FastAPI(title="synapsNeuro Live Monitor")
     ENGINES_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/engines", StaticFiles(directory=str(ENGINES_DIR)), name="engines")
 
