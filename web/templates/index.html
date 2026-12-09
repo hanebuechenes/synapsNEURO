@@ -3186,5 +3186,74 @@ refreshSnaps();
       }, 500);
 
     })();</script>
+
+<!-- SYNAPS_BRAIN_PANEL -->
+<div id="synaps-brain-panel" style="position:fixed;right:14px;bottom:14px;z-index:9999;width:310px;background:#11161d;color:#e6edf3;border:1px solid #2d3748;border-radius:8px;padding:10px 12px;font-family:monospace;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+    <strong style="color:#7dd3fc;">synapsBrain</strong>
+    <span id="sb-conn" style="color:#86efac;">●</span>
+  </div>
+  <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
+    <button type="button" onclick="sbSetGoal('balanced')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">balanced</button>
+    <button type="button" onclick="sbSetGoal('drift')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">drift</button>
+    <button type="button" onclick="sbSetGoal('kinetic')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">kinetic</button>
+    <button type="button" onclick="sbSetGoal('chaotic')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">chaotic</button>
+  </div>
+  <div style="display:flex;gap:4px;margin-bottom:8px;">
+    <button type="button" onclick="sbSetMode('observe')" style="flex:1;padding:3px 6px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">observe</button>
+    <button type="button" onclick="sbSetMode('co-pilot')" style="flex:1;padding:3px 6px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">co-pilot</button>
+    <button type="button" onclick="sbSetMode('autonomous')" style="flex:1;padding:3px 6px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">autonomous</button>
+  </div>
+  <div id="sb-metrics" style="line-height:1.45;color:#cbd5e1;white-space:pre-line;">Lade Status...</div>
+</div>
+<script>
+async function sbRefresh() {
+  try {
+    const r = await fetch('/api/brain/status', { cache: 'no-store' });
+    const d = await r.json();
+    const conn = !!(d.bridge && d.bridge.connected);
+    const elConn = document.getElementById('sb-conn');
+    if (elConn) {
+      elConn.textContent = conn ? '● live' : '● offline';
+      elConn.style.color = conn ? '#86efac' : '#f87171';
+    }
+    const st = (d.brain && d.brain.last_brain_state) || {};
+    const goal = (d.brain && d.brain.goal_profile) || (d.bridge && d.bridge.goal_profile) || '-';
+    const mode = (d.brain && d.brain.mode) || (d.bridge && d.bridge.mode) || '-';
+    const fmt = (v) => (typeof v === 'number' ? v.toFixed(3) : '-');
+    const elM = document.getElementById('sb-metrics');
+    if (elM) {
+      elM.textContent =
+        `goal: ${goal} | mode: ${mode}
+` +
+        `novelty: ${fmt(st.novelty)} | stability: ${fmt(st.stability)}
+` +
+        `reward: ${fmt(st.reward)} | peak: ${fmt(st.peak)}`;
+    }
+  } catch (e) {
+    const elM = document.getElementById('sb-metrics');
+    if (elM) elM.textContent = 'Fehler: ' + e;
+  }
+}
+async function sbSetGoal(goal_profile) {
+  await fetch('/api/brain/goal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ goal_profile })
+  });
+  sbRefresh();
+}
+async function sbSetMode(mode) {
+  await fetch('/api/brain/mode', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode })
+  });
+  sbRefresh();
+}
+sbRefresh();
+setInterval(sbRefresh, 1500);
+</script>
+
 </body>
 </html>
