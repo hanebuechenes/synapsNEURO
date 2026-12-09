@@ -1,3 +1,5 @@
+import json
+import urllib.request
 from pathlib import Path
 from fastapi import Request, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -256,5 +258,71 @@ def create_app(runner) -> FastAPI:
             payload = {}
         cfg = runner.update_bio_config(payload)
         return {"ok": True, "bio_config": cfg}
+
+
+    # --- SYNAPS_BRAIN_WEB_ENDPOINTS ---
+    def _brain_http_get(path: str) -> dict:
+        url = f"http://127.0.0.1:8766{path}"
+        with urllib.request.urlopen(url, timeout=1.5) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _brain_http_post(path: str, payload: dict) -> dict:
+        url = f"http://127.0.0.1:8766{path}"
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    @app.get("/api/brain/status")
+    def api_brain_status() -> dict:
+        bridge_snap = runner.brain_bridge.get_control_snapshot() if hasattr(runner, "brain_bridge") else {}
+        try:
+            brain_api = _brain_http_get("/api/status")
+        except Exception as exc:
+            brain_api = {"error": str(exc)}
+        return {"ok": True, "bridge": bridge_snap, "brain": brain_api}
+
+    @app.post("/api/brain/goal")
+    async def api_brain_goal(request: Request) -> dict:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            payload = {}
+        goal = str(payload.get("goal_profile", "balanced"))
+        if hasattr(runner, "brain_bridge"):
+            runner.brain_bridge.set_goal(goal)
+        try:
+            res = _brain_http_post("/api/goal", {"goal_profile": goal})
+        except Exception as exc:
+            res = {"goal_profile": goal, "error": str(exc)}
+        return {"ok": True, **res}
+
+    @app.post("/api/brain/mode")
+    async def api_brain_mode(request: Request) -> dict:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            payload = {}
+        mode = str(payload.get("mode", "co-pilot"))
+        if hasattr(runner, "brain_bridge"):
+            runner.brain_bridge.set_mode(mode)
+        try:
+            res = _brain_http_post("/api/mode", {"mode": mode})
+        except Exception as exc:
+            res = {"mode": mode, "error": str(exc)}
+        return {"ok": True, **res}
+
+    @app.get("/api/brain/cells")
+    def api_brain_cells() -> dict:
+        if not hasattr(runner, "cell_manager"):
+            return {"ok": True, "capabilities": [], "telemetry": []}
+        return {
+            "ok": True,
+            "capabilities": runner.cell_manager.all_capabilities(),
+            "telemetry": runner.cell_manager.collect_node_telemetry(),
+        }
 
     return app

@@ -12,7 +12,7 @@ from sim_core import SimClock, NeuronNode, NodeConfig, PatchNetwork, PatchCable,
 from storage.db import SimDatabase
 from web.app import create_app
 
-PI_MODULES_DIR = Path("/opt/synapsNeuro/synaps_pi_modules")
+PI_MODULES_DIR = Path("/opt/synapsNEURO/synaps_pi_modules")
 
 
 @dataclass
@@ -41,11 +41,15 @@ class Modulator:
     history: list[float] = field(default_factory=list)
 
 
+from brain_bridge import SynapsBrainBridge
+from plugins.synapsCell.manager import SynapsCellManager
+
+
 class SynapsSimRunner:
     def __init__(
         self,
-        db_path: str = "/opt/synapsNeuro/synaps_neuro.db",
-        state_path: str = "/opt/synapsNeuro/state.json",
+        db_path: str = "/opt/synapsNEURO/synaps_neuro.db",
+        state_path: str = "/opt/synapsNEURO/state.json",
         log_interval_sec: float = 2.0,
     ) -> None:
         self.clock = SimClock(rate_hz=20.0, time_scale=1.0, bpm=120.0)
@@ -57,6 +61,12 @@ class SynapsSimRunner:
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
+        self.brain_bridge = SynapsBrainBridge(ws_host="127.0.0.1", ws_port=8765, slew_alpha=0.25)
+        self.brain_bridge.start()
+        self._last_brain_telemetry_ts = 0.0
+        # --- SYNAPS_CELL_MANAGER_HOOK ---
+        self.cell_manager = SynapsCellManager()
+        self.cell_manager.register_default_cells()
         self._last_log_sim_time = -999.0
         self._last_coord_info: dict = {"phase": "ruhig", "macro_mod": 0.0, "mean_energy": 0.0}
         self._macro_override: float | None = None
@@ -1327,6 +1337,7 @@ class PiModule:
                     self.coord.macro_mod = float(self._macro_override)
                     cinfo["macro_mod"] = float(self._macro_override)
                 self._last_coord_info = cinfo
+                self.tick_brain_bridge()
 
                 if (clk["sim_time"] - self._last_log_sim_time) >= self.log_interval_sec:
                     self._last_log_sim_time = clk["sim_time"]
@@ -1448,6 +1459,89 @@ class PiModule:
             for node in self.net.nodes.values():
                 node.inject_impulse(strength=0.65)
 
+
+    # --- SYNAPS_BRAIN_BRIDGE_HOOK ---
+    def _collect_brain_telemetry(self) -> tuple[dict, list[dict], dict[str, float], dict]:
+        node_local: list[dict] = []
+        edge_weights: dict[str, float] = {}
+        param_values: dict[str, float] = {
+            "bpm": float(getattr(self.clock, "bpm", 120.0)),
+        }
+        rms_acc = 0.0
+        peak_val = 0.0
+        count = 0
+
+        for nid, node in self.net.nodes.items():
+            state_vals = getattr(node, "state", None) or []
+            cv_vals = getattr(node, "cv_out", None) or []
+            vals = [float(x) for x in list(state_vals) + list(cv_vals)]
+            energy = (sum(v * v for v in vals) / len(vals)) ** 0.5 if vals else 0.0
+            max_abs = max((abs(v) for v in vals), default=0.0)
+            sat = min(1.0, max(0.0, (max_abs - 0.85) / 0.15)) if max_abs > 0.85 else 0.0
+
+            rms_acc += energy
+            peak_val = max(peak_val, min(1.0, max_abs))
+            count += 1
+
+            node_local.append({
+                "node_id": str(nid),
+                "out_rms": round(min(1.0, energy), 4),
+                "saturation": round(sat, 4),
+                "activity": round(min(1.0, energy * 1.5), 4),
+            })
+
+            weights = getattr(node, "weights", None) or []
+            for r_idx, row in enumerate(weights):
+                if isinstance(row, (list, tuple)):
+                    for c_idx, w in enumerate(row):
+                        edge_weights[f"{nid}:{r_idx}->{c_idx}"] = round(float(w), 4)
+
+        avg_rms = min(1.0, rms_acc / max(1, count))
+        audio_out = {
+            "rms": round(avg_rms, 4),
+            "peak": round(peak_val, 4),
+            "clipping": bool(peak_val >= 0.99),
+            "spectral_centroid": round(400.0 + avg_rms * 2400.0, 1),
+            "spectral_flux": round(min(1.0, abs(avg_rms - getattr(self, "_prev_brain_rms", avg_rms)) * 4.0), 4),
+        }
+        self._prev_brain_rms = avg_rms
+        return audio_out, node_local, edge_weights, param_values
+
+    def tick_brain_bridge(self, interval_sec: float = 0.25) -> None:
+        now = time.monotonic()
+        if now - self._last_brain_telemetry_ts < interval_sec:
+            return
+        self._last_brain_telemetry_ts = now
+
+        with self._lock:
+            audio_out, node_local, edge_weights, param_values = self._collect_brain_telemetry()
+            snap = self.brain_bridge.get_control_snapshot()
+            deltas = snap.get("edge_weight_deltas") or {}
+            if deltas and snap.get("mode") in {"co-pilot", "autonomous"}:
+                for key, delta in deltas.items():
+                    if ":" not in key or "->" not in key:
+                        continue
+                    nid, rest = key.split(":", 1)
+                    r_str, c_str = rest.split("->", 1)
+                    node = self.net.nodes.get(nid)
+                    weights = getattr(node, "weights", None)
+                    if weights and r_str.isdigit() and c_str.isdigit():
+                        r_i, c_i = int(r_str), int(c_str)
+                        if 0 <= r_i < len(weights) and 0 <= c_i < len(weights[r_i]):
+                            cur_w = float(weights[r_i][c_i])
+                            weights[r_i][c_i] = max(-1.0, min(1.0, cur_w + float(delta)))
+
+        if hasattr(self, "cell_manager"):
+            node_local.extend(self.cell_manager.collect_node_telemetry())
+            if snap.get("mode") in {"co-pilot", "autonomous"}:
+                self.cell_manager.dispatch_control({
+                    "goal_profile": snap.get("goal_profile"),
+                    "mode": snap.get("mode"),
+                    "edge_weight_deltas": deltas,
+                    "master_gain_trim": snap.get("master_gain_trim", 0.0),
+                })
+        self.brain_bridge.send_telemetry(audio_out, node_local, edge_weights, param_values)
+
     def save_snapshot(self, label: str) -> int:
         with self._lock:
             state = {
@@ -1469,6 +1563,8 @@ class PiModule:
             return self.db.save_snapshot(self.clock.sim_time, label, state)
 
     def stop(self) -> None:
+        if hasattr(self, "brain_bridge"):
+            self.brain_bridge.stop()
         with self._lock:
             self._save_state_unlocked()
         self._stop_event.set()
@@ -1476,8 +1572,8 @@ class PiModule:
 
 def main() -> None:
     runner = SynapsSimRunner(
-        db_path="/opt/synapsNeuro/synaps_neuro.db",
-        state_path="/opt/synapsNeuro/state.json",
+        db_path="/opt/synapsNEURO/synaps_neuro.db",
+        state_path="/opt/synapsNEURO/state.json",
         log_interval_sec=2.0,
     )
     worker = threading.Thread(target=runner.sim_loop, daemon=True)

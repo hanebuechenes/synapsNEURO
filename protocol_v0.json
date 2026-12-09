@@ -1,0 +1,19 @@
+{
+  "version": "0.1.0",
+  "channels": {
+    "realtime_ws": "ws://127.0.0.1:8765/ws",
+    "admin_http": "http://127.0.0.1:8765/api"
+  },
+  "message_types": [
+    "hello",
+    "capabilities",
+    "telemetry",
+    "control",
+    "brain_state"
+  ],
+  "telemetry_fields": {
+    "audio_out": ["rms", "peak", "clipping", "spectral_centroid", "spectral_flux"],
+    "node_local": ["node_id", "out_rms", "saturation", "activity"],
+    "weights_and_params": ["edge_weights", "param_values", "mode", "goal_profile"]
+  }
+}
