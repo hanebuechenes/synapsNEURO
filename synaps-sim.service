@@ -1,0 +1,15 @@
+[Unit]
+Description=synapsSIM Neuronal Network Simulator
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/synapsSIM
+ExecStart=/opt/synapsSIM/.venv/bin/python /opt/synapsSIM/service.py
+Restart=always
+RestartSec=3
+
+User=cyrano
+Group=cyrano
+[Install]
+WantedBy=multi-user.target

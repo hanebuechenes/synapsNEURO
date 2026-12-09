@@ -1,0 +1,2845 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <title>synapsSIM – Live Monitor</title>
+  <style>
+    :root {
+      --bg: #0c1015;
+      --panel: #141b24;
+      --panel-2: #1b2430;
+      --border: #293648;
+      --text: #e8eef5;
+      --muted: #93a4b8;
+      --accent: #38bdf8;
+      --accent-2: #34d399;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #131c28 0%, var(--bg) 55%);
+      color: var(--text);
+      margin: 0;
+      padding: 20px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 1.45rem; letter-spacing: 0.02em; }
+    .phase-badge {
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 0.85rem;
+    }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 12px 14px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+    }
+    .bar label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; color: var(--muted); }
+    .mixer-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid #222f40;
+    }
+    .mixer-ch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #0b0e13;
+      border: 1px solid #243244;
+      border-radius: 8px;
+      padding: 5px 9px;
+      font-size: 0.78rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    h2 { margin: 0; font-size: 1.02rem; font-weight: 600; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .cable-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .cable-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #0b0e13;
+      border: 1px solid #243244;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.8rem;
+    }
+    .node-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .node-role { font-size: 0.78rem; color: var(--muted); }
+    .node-engine-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 8px 0;
+      padding: 6px 8px;
+      background: #0b0e13;
+      border: 1px solid #212e3f;
+      border-radius: 8px;
+      font-size: 0.82rem;
+    }
+    .cv-row { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem; margin: 4px 0; color: #cbd5e1; }
+    .meter { height: 6px; background: #0c1015; border-radius: 999px; overflow: hidden; margin: 8px 0; }
+    .meter > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s ease; }
+    button, input, select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid #33445a;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.86rem;
+    }
+    button { cursor: pointer; background: #1d4ed8; border-color: #2563eb; font-weight: 500; }
+    button:hover { background: #2563eb; }
+    button.secondary { background: #233040; border-color: #364961; }
+    button.secondary:hover { background: #2d3e52; }
+    button.danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; padding: 4px 8px; font-size: 0.78rem; }
+    button.danger:hover { background: rgba(239, 68, 68, 0.3); }
+    canvas {
+      width: 100%;
+      height: 210px;
+      background: #0b0e13;
+      border: 1px solid #1e2938;
+      border-radius: 8px;
+      display: block;
+    }
+    svg#netSvg {
+      width: 100%;
+      height: 310px;
+      background: #0b0e13;
+      border: 1px solid #1e2938;
+      border-radius: 8px;
+      display: block;
+    }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.82rem; margin-top: 8px; font-family: monospace; color: var(--muted); }
+    pre {
+      background: #0b0e13;
+      border: 1px solid #1e2938;
+      padding: 10px;
+      border-radius: 8px;
+      max-height: 190px;
+      overflow: auto;
+      font-size: 0.78rem;
+      margin: 0;
+    }
+  
+    #modulatorsList {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .mod-overview {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .mod-pill-card {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+    }
+
+    #modulatorsSection {
+      overflow-x: hidden;
+    }
+    #modulatorsSection .row,
+    #modulatorsSection .controls,
+    #modulatorsSection form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      max-width: 100%;
+    }
+    #modulatorsSection input,
+    #modulatorsSection select {
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .cable-chip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    #modulatorsSection {
+      border: 1px solid var(--border, #263244);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      background: var(--panel, #111722);
+      overflow-x: hidden;
+    }
+    .mod-sec-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .mod-sec-title {
+      font-weight: 600;
+      font-size: 0.98rem;
+    }
+    .mod-edit-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 8px;
+      font-size: 0.78rem;
+    }
+    .mod-edit-grid label {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      color: var(--muted, #9fb0c7);
+    }
+    .mod-edit-grid input,
+    .mod-edit-grid select {
+      font-size: 0.8rem;
+      padding: 4px 6px;
+      min-width: 0;
+    }
+
+    .mod-pill-card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mod-pill-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .mod-pill-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .mod-pill-actions input[type="number"],
+    .mod-pill-actions select {
+      font-size: 0.78rem;
+      padding: 3px 6px;
+      min-width: 0;
+    }
+
+    #signalFlowBar {
+      margin: 10px 0 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--border, #263244);
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.55);
+    }
+    .flow-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted, #9fb0c7);
+      margin-bottom: 8px;
+      letter-spacing: 0.02em;
+    }
+    .flow-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .flow-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(17, 24, 39, 0.72);
+    }
+    .flow-row.is-off {
+      opacity: 0.55;
+    }
+    .flow-badge {
+      font-family: monospace;
+      font-size: 0.72rem;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border, #263244);
+    }
+    .flow-badge.on {
+      color: #86efac;
+      border-color: rgba(34, 197, 94, 0.45);
+    }
+    .flow-badge.off {
+      color: var(--muted, #9fb0c7);
+    }
+    .flow-arrow {
+      color: var(--accent, #38bdf8);
+      font-weight: 700;
+    }
+</style>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%2338bdf8'/></svg>"/>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>synapsSIM</h1>
+      <div id="meta" style="font-size:0.86rem; color:var(--muted); margin-top:2px;">Lade...</div>
+    </div>
+    <div id="phaseBadge" class="phase-badge">PHASE: –</div>
+  </header>
+
+  <div class="bar">
+    <label>BPM: <input id="bpm" type="number" step="1" min="20" max="300" value="120" style="width:72px"/></label>
+    <label>Speed (x): <input id="scale" type="number" step="0.5" min="0.1" max="50" value="1.0" style="width:72px"/></label>
+    <label>Leak: <input id="leak" type="number" step="0.02" min="0.01" max="1.0" value="0.22" style="width:74px"/></label>
+    <label>Lernrate: <input id="lr" type="number" step="0.0005" min="0.0" max="0.05" value="0.0025" style="width:84px"/></label>
+    <label>Target-E: <input id="targetEnergy" type="number" step="0.02" min="0.02" max="0.95" value="0.32" style="width:76px"/></label>
+    <label>Decay: <input id="weightDecay" type="number" step="0.0005" min="0.0" max="0.1" value="0.0035" style="width:84px"/></label>
+    <button onclick="applyCtrl()">Übernehmen</button>
+    <button class="secondary" onclick="kick()">Seed-Impuls</button>
+    <input id="snapLabel" type="text" value="Spannender Zustand" style="width:155px"/>
+    <button class="secondary" onclick="saveSnap()">Snapshot</button>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <div class="card-head">
+      <h2>Audio-Summenmixer (Knoten-Engines)</h2>
+      <span id="mixerStatus" style="font-size:0.82rem; color:var(--muted); font-family:monospace;">SUMME AUS · 0 KANÄLE</span>
+    </div>
+
+    <div style="display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center;">
+      <button id="audioToggleBtn" onclick="toggleAudio()">Mixer starten</button>
+      <label style="font-size:0.86rem; color:var(--muted);">Master: <input id="audioVol" type="range" min="0" max="1.0" step="0.01" value="0.45" oninput="updateMixerParams()" style="width:105px"/><span id="audioVolVal" style="font-family:monospace; margin-left:4px;">0.45</span></label>
+      <label style="font-size:0.86rem; color:var(--muted);">Boost: <input id="audioBoost" type="range" min="0.5" max="3.0" step="0.05" value="1.60" oninput="updateMixerParams()" style="width:95px"/><span id="audioBoostVal" style="font-family:monospace; margin-left:4px;">1.60x</span></label>
+      <label style="font-size:0.86rem; color:var(--muted);">Basis-Hz: <input id="audioBaseHz" type="number" min="35" max="880" step="5" value="110" onchange="updateMixerParams()" style="width:76px"/></label>
+      <label style="font-size:0.86rem; color:var(--muted);">CV-Mod: <input id="audioCvMod" type="range" min="0" max="2.5" step="0.05" value="1.0" oninput="updateMixerParams()" style="width:95px"/><span id="audioCvModVal" style="font-family:monospace; margin-left:4px;">1.00</span></label>
+      <button id="autoNormBtn" onclick="toggleAutoNormalizer()" style="padding:4px 9px; font-size:0.78rem;">Auto-Norm: AN</button>
+      <button class="secondary" onclick="toggleMuteAllChannels()" style="padding:4px 9px; font-size:0.78rem;">Alle Mute/On</button>
+    </div>
+
+    <div style="margin-top:10px; padding:9px 11px; border:1px solid var(--border, #263244); border-radius:8px; background:rgba(10,15,24,0.55); display:flex; flex-wrap:wrap; gap:14px; align-items:center; justify-content:space-between;">
+      <div style="display:flex; flex-direction:column; gap:5px; min-width:240px; flex:1 1 280px;">
+        <div style="display:flex; align-items:center; gap:8px; font-size:0.76rem; font-family:monospace;">
+          <span style="width:14px; color:var(--muted);">L</span>
+          <div style="position:relative; flex:1; height:10px; background:#0b0f17; border:1px solid #233044; border-radius:4px; overflow:hidden;">
+            <div id="vuBarL" style="height:100%; width:0%; background:linear-gradient(90deg,#22c55e 0%,#eab308 75%,#ef4444 95%); transition:width 45ms linear;"></div>
+            <div id="vuPeakL" style="position:absolute; top:0; bottom:0; width:2px; left:0%; background:#f8fafc;"></div>
+          </div>
+          <span id="vuDbL" style="width:62px; text-align:right; color:var(--muted);">-inf</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; font-size:0.76rem; font-family:monospace;">
+          <span style="width:14px; color:var(--muted);">R</span>
+          <div style="position:relative; flex:1; height:10px; background:#0b0f17; border:1px solid #233044; border-radius:4px; overflow:hidden;">
+            <div id="vuBarR" style="height:100%; width:0%; background:linear-gradient(90deg,#22c55e 0%,#eab308 75%,#ef4444 95%); transition:width 45ms linear;"></div>
+            <div id="vuPeakR" style="position:absolute; top:0; bottom:0; width:2px; left:0%; background:#f8fafc;"></div>
+          </div>
+          <span id="vuDbR" style="width:62px; text-align:right; color:var(--muted);">-inf</span>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:0.78rem; font-family:monospace;">
+        <span id="vuClipBadge" style="padding:3px 8px; border-radius:5px; border:1px solid #334155; background:#111827; color:#94a3b8;">CLIP: OK (0)</span>
+        <button class="secondary" onclick="resetVuClip()" style="padding:3px 8px; font-size:0.74rem;">Clip Reset</button>
+        <span id="mixerTelemetrie" style="color:var(--muted);">Ctx: aus · Norm: 1.00 · Nodes: 0</span>
+      </div>
+    </div>
+    <div id="mixerChannels" class="mixer-strip"></div>
+  </div>
+
+  <div class="bar">
+    <strong style="font-size:0.9rem;">Knoten hinzufügen:</strong>
+    <label>Anzahl: <input id="addCount" type="number" min="1" max="12" value="1" style="width:62px"/></label>
+    <label>Rolle:
+      <select id="addRole" onchange="onAddRoleChange()">
+        <option value="synapsESP">synapsESP</option>
+        <option value="synapsPI">synapsPI</option>
+        <option value="Reservoir-Mod">Reservoir-Mod</option>
+      </select>
+    </label>
+    <label id="addEngineWrap">Engine:
+      <select id="addEngine"></select>
+    </label>
+    <label>Units: <input id="addUnits" type="number" min="8" max="64" step="4" value="24" style="width:68px"/></label>
+    <label><input id="addAutoPatch" type="checkbox" checked /> Auto-Patch</label>
+    <button onclick="addNodes()">+ Knoten anlegen</button>
+  </div>
+
+  <div class="section" id="modulatorsSection">
+      <div class="mod-sec-head"><span class="mod-sec-title">Modulatoren</span><span class="badge" id="modulatorsCountBadge">0 aktiv</span></div>
+    <h2>Modulatoren (Zeitliche Verläufe &amp; Kabel-Modulation)</h2>
+    <div style="display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; margin-bottom:10px;">
+      <label style="font-size:0.85rem; color:var(--muted);">Verlauf:
+        <select id="modKind">
+          <option value="bio_pulse">Bio Pulse</option>
+          <option value="brownian_walk">Brownian Walk</option>
+          <option value="sine_drift">Sine Drift</option>
+          <option value="step_burst">Step Burst</option>
+        </select>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Ziel:
+        <select id="modTargetType">
+          <option value="cable_gain">Kabel Gain</option>
+          <option value="cable_delay">Kabel Delay</option>
+          <option value="cable_mutate">Kabel Mutation</option>
+          <option value="clock_bpm">Clock BPM</option>
+        </select>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Ref (Idx / all):
+        <input id="modTargetRef" type="text" value="all" style="width:68px"/>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Rate (Hz):
+        <input id="modRate" type="number" step="0.05" min="0.01" max="5.0" value="0.25" style="width:72px"/>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Tiefe:
+        <input id="modDepth" type="number" step="0.05" min="0.0" max="1.5" value="0.35" style="width:72px"/>
+      </label>
+      <button type="button" onclick="window.addModulator()">+ Modulator</button>
+    </div>
+    <div id="activeModulationsOverview" class="mod-overview"></div>
+    <div id="signalFlowBar"></div>
+      <div id="modulatorsList"></div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <div class="card-head">
+      <h2>Patch-Kabel verwalten</h2>
+      <span id="cableCountBadge" style="font-size:0.82rem; color:var(--muted); font-family:monospace;">0 Kabel</span>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center;">
+      <label style="font-size:0.85rem; color:var(--muted);">Quelle:
+        <select id="cableSrcNode"></select>
+        <select id="cableSrcPort">
+          <option value="cv0">cv0</option>
+          <option value="cv1">cv1</option>
+          <option value="cv2">cv2</option>
+          <option value="cv3">cv3</option>
+          <option value="gate">gate</option>
+        </select>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Ziel:
+        <select id="cableDstNode"></select>
+        <select id="cableDstPort">
+          <option value="cv0">cv0</option>
+          <option value="cv1">cv1</option>
+          <option value="cv2">cv2</option>
+          <option value="cv3">cv3</option>
+          <option value="gate0">gate0</option>
+          <option value="gate1">gate1</option>
+        </select>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Gain:
+        <input id="cableGain" type="number" step="0.05" min="-2.0" max="2.0" value="0.6" style="width:74px"/>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Delay (Steps):
+        <input id="cableDelay" type="number" step="1" min="0" max="64" value="1" style="width:68px"/>
+      </label>
+      <button onclick="addCable()">+ Kabel patchen</button>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; margin-top:10px; padding-top:10px; border-top:1px solid #222f40;">
+      <strong style="font-size:0.86rem;">Auto-Patch:</strong>
+      <label style="font-size:0.85rem; color:var(--muted);">Methode:
+        <select id="autoPatchMethod">
+          <option value="random_mesh">Random Mesh (Uniform)</option>
+          <option value="gaussian_organic">Gaussian Organic (Normal)</option>
+          <option value="pi_hub_star">Pi Hub Star (Gate + CV)</option>
+          <option value="feedback_ring">Feedback Ring (Beta)</option>
+          <option value="sparse_chaotic">Sparse Chaotic (Triangular)</option>
+        </select>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Dichte:
+        <input id="autoPatchDensity" type="number" step="0.25" min="0.25" max="3.0" value="1.0" style="width:68px"/>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">Seed:
+        <input id="autoPatchSeed" type="number" step="1" placeholder="frei" style="width:82px"/>
+      </label>
+      <label style="font-size:0.85rem; color:var(--muted);">
+        <input id="autoPatchReplace" type="checkbox" checked /> Alte Kabel ersetzen
+      </label>
+      <button class="secondary" onclick="runAutoPatch()">Auto-Patch ausführen</button>
+    </div>
+    <div id="cableList" class="cable-list"></div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <div class="card-head">
+      <h2>Netzwerk-Topologie & Signalfluss</h2>
+      <span id="netStats" style="font-size:0.82rem; color:var(--muted); font-family:monospace;">0 Knoten · 0 Kabel</span>
+    </div>
+    <svg id="netSvg" viewBox="0 0 900 310" preserveAspectRatio="xMidYMid meet"></svg>
+  </div>
+
+  <div class="charts">
+    <div class="card">
+      <div class="card-head">
+        <h2>Netzwerk-Energie (mean_energy)</h2>
+        <span style="font-size:0.8rem; color:var(--muted);">0.0 – 1.0</span>
+      </div>
+      <canvas id="energyChart" width="640" height="210"></canvas>
+      <div class="legend">
+        <span style="color:#38bdf8;">● mean_energy</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>CV-Ausgänge (-1.0 – +1.0)</h2>
+        <label style="font-size:0.85rem; color:var(--muted);">Knoten:
+          <select id="cvNodeSelect" onchange="drawCvChart()">
+            <option value="__all__">Alle (Mittelwert)</option>
+          </select>
+        </label>
+      </div>
+      <canvas id="cvChart" width="640" height="210"></canvas>
+      <div class="legend">
+        <span style="color:#34d399;">● CV0</span>
+        <span style="color:#fbbf24;">● CV1</span>
+        <span style="color:#fb7185;">● CV2</span>
+        <span style="color:#c084fc;">● CV3</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;">
+    <div class="card-head">
+      <h2>Bio-Spross &amp; Engine-Mutation</h2>
+      <span id="bioMutStatus" style="font-size:0.82rem; color:var(--muted);">Aktiv</span>
+    </div>
+    <div style="font-size:0.82rem; color:var(--muted); margin-bottom:8px;">
+      Sprosswechsel entstehen durch Lebensalter (<code>age_sec</code>) oder Vitalität (<code>viability</code>) und können die <code>synapsESP</code>-Engine mutieren lassen.
+    </div>
+    <pre id="bioMutationsLog" style="max-height:150px; overflow:auto; font-size:0.78rem;">Noch keine Spross-/Mutations-Ereignisse protokolliert.</pre>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;">
+    <div class="card-head">
+      <h2>Bio-Spross &amp; Engine-Mutation (Alle Optionen)</h2>
+      <span id="bioMutStatus" style="font-size:0.82rem; color:var(--muted);">Aktiv</span>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px 10px; margin-bottom:8px; font-size:0.8rem;">
+      <label style="display:flex; align-items:center; gap:6px; align-self:end; padding-bottom:4px;">
+        <input type="checkbox" id="bioMutEnabled" checked onchange="saveBioConfig()" />
+        Engine-Mutation aktiv
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Mutations-Modus</span>
+        <select id="bioMutMode" onchange="saveBioConfig()">
+          <option value="random_pool">Zufall aus Pool (ohne Wiederholung)</option>
+          <option value="cycle">Reihenfolge im Pool (Cycle)</option>
+          <option value="fixed_engine">Feste Ziel-Engine</option>
+        </select>
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Feste Ziel-Engine</span>
+        <select id="bioFixedEngine" onchange="saveBioConfig()"></select>
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Max. Lebensdauer (s)</span>
+        <input type="number" id="bioMaxLifespan" min="10" max="3600" step="5" value="150" onchange="saveBioConfig()" />
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Min. Vitalität (Spross-Schwelle)</span>
+        <input type="number" id="bioMinViability" min="0.01" max="0.9" step="0.01" value="0.08" onchange="saveBioConfig()" />
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Energie-Toleranz</span>
+        <input type="number" id="bioEnergyTol" min="0.02" max="1.0" step="0.02" value="0.22" onchange="saveBioConfig()" />
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Vitalität + / s</span>
+        <input type="number" id="bioVitGain" min="0" max="0.5" step="0.005" value="0.015" onchange="saveBioConfig()" />
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Vitalität - / s</span>
+        <input type="number" id="bioVitLoss" min="0" max="0.5" step="0.005" value="0.025" onchange="saveBioConfig()" />
+      </label>
+      <label style="display:flex; flex-direction:column; gap:2px;">
+        <span style="color:var(--muted);">Parameter-Drift</span>
+        <input type="number" id="bioDriftRate" min="0" max="0.1" step="0.001" value="0.004" onchange="saveBioConfig()" />
+      </label>
+    </div>
+    <div style="margin-bottom:8px; font-size:0.8rem;">
+      <div style="color:var(--muted); margin-bottom:4px;">Aktiver Engine-Mutations-Pool (kommagetrennt):</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <input type="text" id="bioEnginePool" style="flex:1; min-width:220px;" onchange="saveBioConfig()" />
+        <button type="button" onclick="saveBioConfig()">Werte speichern</button>
+      </div>
+    </div>
+    <pre id="bioMutationsLog" style="max-height:95px; overflow:auto; font-size:0.76rem; margin:0;">Noch keine Spross-/Mutations-Ereignisse protokolliert.</pre>
+  </div>
+
+  <div id="nodes" class="grid"></div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Snapshots / Bookmarks</h2>
+    </div>
+    <pre id="snaps"></pre>
+  </div>
+  </div>
+
+  
+<script>
+      window.toggleCable = async function(idx) {
+        try {
+          const res = await fetch(`/api/cables/${idx}/toggle`, { method: 'POST' });
+          const data = await res.json();
+          if (data && data.status) {
+            renderCables(data.status.cables || []);
+            if (typeof window.renderModulators === 'function') {
+              window.renderModulators(data.status.modulators || [], data.status);
+            }
+          }
+        } catch (e) {
+          console.error('toggleCable error:', e);
+        }
+      };
+
+      
+    async function setAllModulatorsEnabled(enable) {
+      const mods = (latestStatus && latestStatus.modulators) || [];
+      for (const m of mods) {
+        if (Boolean(m.enabled) !== Boolean(enable)) {
+          await fetch(`/api/modulators/${encodeURIComponent(m.id)}/toggle`, { method: 'POST' });
+        }
+      }
+      if (typeof refresh === 'function') await refresh();
+    }
+    window.setAllModulatorsEnabled = setAllModulatorsEnabled;
+
+    async function setAllCablesEnabled(enable) {
+      const cables = (latestStatus && latestStatus.cables) || [];
+      for (let i = 0; i < cables.length; i++) {
+        const isOn = cables[i].enabled !== false;
+        if (isOn !== Boolean(enable)) {
+          await fetch(`/api/cables/${i}/toggle`, { method: 'POST' });
+        }
+      }
+      if (typeof refresh === 'function') await refresh();
+    }
+    window.setAllCablesEnabled = setAllCablesEnabled;
+
+    async function setEspNodesEngine(engineName) {
+      if (!engineName) return;
+      const nodes = (latestStatus && latestStatus.nodes) || {};
+      for (const [nid, n] of Object.entries(nodes)) {
+        if (typeof isEspAudioNode === 'function' && isEspAudioNode(n.role, nid)) {
+          await fetch(`/api/nodes/${encodeURIComponent(nid)}/engine`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ engine: engineName })
+          });
+        }
+      }
+      if (typeof refresh === 'function') await refresh();
+    }
+    window.setEspNodesEngine = setEspNodesEngine;
+
+    async function setMacroOverride(val) {
+      const num = parseFloat(val);
+      if (!Number.isFinite(num)) return;
+      await fetch('/api/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ macro_mod: Math.max(-1, Math.min(1, num)) })
+      });
+      if (typeof refresh === 'function') await refresh();
+    }
+    window.setMacroOverride = setMacroOverride;
+
+    async function clearMacroOverride() {
+      await fetch('/api/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clear_macro_override: true })
+      });
+      if (typeof refresh === 'function') await refresh();
+    }
+    window.clearMacroOverride = clearMacroOverride;
+
+    function renderModulationOverview(mods = [], statusObj = null) {
+        const ov = document.getElementById('activeModulationsOverview');
+        if (!ov) return;
+        const st = statusObj || latestStatus || {};
+        const cables = st.cables || [];
+        const nodes = st.nodes || {};
+        const activeMods = mods.filter(m => m && m.enabled !== false).length;
+        const activeCables = cables.filter(c => c && c.enabled !== false).length;
+        const espCount = Object.entries(nodes).filter(([nid, n]) => typeof isEspAudioNode === 'function' && isEspAudioNode(n.role, nid)).length;
+        const piCount = Object.keys(nodes).length - espCount;
+        const macroVal = Number(st.macro_mod || 0).toFixed(3);
+        const phaseTxt = String(st.phase || 'ruhig').toUpperCase();
+
+        const engineCounts = {};
+        for (const [nid, n] of Object.entries(nodes)) {
+          const eng = (n && n.engine) ? String(n.engine) : ((typeof isEspAudioNode === 'function' && isEspAudioNode(n.role, nid)) ? 'water_esp' : 'script');
+          engineCounts[eng] = (engineCounts[eng] || 0) + 1;
+        }
+        const topEngines = Object.entries(engineCounts)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 4)
+          .map(([k, v]) => `${k}:${v}`)
+          .join(' · ') || 'keine Knoten';
+
+        ov.innerHTML = `
+          <div class="mod-pill-card">
+            <div class="mod-pill-top">
+              <div>
+                <div style="font-weight:600;">Zeit-Modulatoren</div>
+                <div style="color:var(--muted); font-size:0.74rem;">${mods.length ? mods.map(m => `${m.id}:${m.enabled !== false ? 'AN' : 'AUS'}`).join(' · ') : 'keine angelegt'}</div>
+              </div>
+              <span style="font-family:monospace; font-size:0.76rem; padding:2px 7px; border-radius:999px; border:1px solid ${activeMods > 0 ? 'rgba(34,197,94,0.45)' : 'var(--border)'}; color:${activeMods > 0 ? '#86efac' : 'var(--muted)'};">
+                ${activeMods} / ${mods.length} aktiv
+              </span>
+            </div>
+            <div class="mod-pill-actions">
+              <button type="button" class="secondary" onclick="window.setAllModulatorsEnabled(true)">Alle An</button>
+              <button type="button" class="secondary" onclick="window.setAllModulatorsEnabled(false)">Alle Aus</button>
+            </div>
+          </div>
+
+          <div class="mod-pill-card">
+            <div class="mod-pill-top">
+              <div>
+                <div style="font-weight:600;">Kabel-Modulation</div>
+                <div style="color:var(--muted); font-size:0.74rem;">wirkt auf Patch-Kabel (Gain / Delay)</div>
+              </div>
+              <span style="font-family:monospace; font-size:0.76rem; padding:2px 7px; border-radius:999px; border:1px solid ${activeCables > 0 ? 'rgba(34,197,94,0.45)' : 'var(--border)'}; color:${activeCables > 0 ? '#86efac' : 'var(--muted)'};">
+                ${activeCables} / ${cables.length} aktiv
+              </span>
+            </div>
+            <div class="mod-pill-actions">
+              <button type="button" class="secondary" onclick="window.setAllCablesEnabled(true)">Alle An</button>
+              <button type="button" class="secondary" onclick="window.setAllCablesEnabled(false)">Alle Aus</button>
+            </div>
+          </div>
+
+          <div class="mod-pill-card">
+            <div class="mod-pill-top">
+              <div>
+                <div style="font-weight:600;">Modul-Engines &amp; Skripte</div>
+                <div style="color:var(--muted); font-size:0.74rem;">${topEngines}</div>
+              </div>
+              <span style="font-family:monospace; font-size:0.76rem; padding:2px 7px; border-radius:999px; border:1px solid ${Object.keys(nodes).length > 0 ? 'rgba(34,197,94,0.45)' : 'var(--border)'}; color:${Object.keys(nodes).length > 0 ? '#86efac' : 'var(--muted)'};">
+                ${espCount} ESP · ${piCount} PI
+              </span>
+            </div>
+            <div style="color:var(--muted); font-size:0.73rem;">kein Auto-Wechsel · Änderung direkt am jeweiligen Knoten</div>
+          </div>
+
+          <div class="mod-pill-card">
+            <div class="mod-pill-top">
+              <div>
+                <div style="font-weight:600;">Phasen- / Makro-Modulation</div>
+                <div style="color:var(--muted); font-size:0.74rem;">Coordinator-Phase &amp; Makro-Wert (-1..+1)</div>
+              </div>
+              <span style="font-family:monospace; font-size:0.76rem; padding:2px 7px; border-radius:999px; border:1px solid rgba(34,197,94,0.45); color:#86efac;">
+                ${phaseTxt} (${macroVal})
+              </span>
+            </div>
+            <div class="mod-pill-actions">
+              <input id="overviewMacroInput" type="number" step="0.05" min="-1" max="1" value="${macroVal}" style="width:76px;" />
+              <button type="button" class="secondary" onclick="window.setMacroOverride(document.getElementById('overviewMacroInput').value)">Setzen</button>
+              <button type="button" class="secondary" onclick="window.clearMacroOverride()">Auto</button>
+            </div>
+          </div>
+        `;
+      }
+
+
+    const MAX_POINTS = 140;
+    const energyHistory = [];
+    const cvHistoryByNode = {};
+    let latestStatus = null;
+    let availableEngines = [
+      { id: 'water_meer', label: 'Wasser: Meer' },
+      { id: 'water_bach', label: 'Wasser: Bach' },
+      { id: 'water_tropfen', label: 'Wasser: Tropfen' },
+      { id: 'water_regen', label: 'Wasser: Regen' },
+      { id: 'water_wasserfall', label: 'Wasser: Wasserfall' },
+      { id: 'wasser', label: 'Wasser (Alt)' },
+      { id: 'solaris', label: 'Solaris' },
+      { id: 'planetary', label: 'Planetary' },
+      { id: 'air', label: 'Air' },
+      { id: 'subterranea', label: 'Subterranea' }
+    ];
+    const moduleCache = {};
+    const failedEngineCache = new Set();
+
+    // Multi-Node Audio Mixer State
+    let audioCtx = null;
+    let masterGain = null;
+    let sumBus = null;
+    let vuSplitter = null;
+    let vuAnalyserL = null;
+    let vuAnalyserR = null;
+    let vuBufL = null;
+    let vuBufR = null;
+    let masterBoost = 1.45;
+    let autoNormEnabled = true;
+    let autoNormGain = 1.0;
+    let peakHoldL = 0;
+    let peakHoldR = 0;
+    let clipCount = 0;
+    let isClipped = false;
+
+    function resetVuClip() {
+      clipCount = 0;
+      isClipped = false;
+      peakHoldL = 0;
+      peakHoldR = 0;
+    }
+
+    function setupMasterMetering(ctx, sourceNode, destNode) {
+      vuAnalyserL = ctx.createAnalyser();
+      vuAnalyserR = ctx.createAnalyser();
+      vuAnalyserL.fftSize = 1024;
+      vuAnalyserR.fftSize = 1024;
+      vuBufL = new Float32Array(vuAnalyserL.fftSize);
+      vuBufR = new Float32Array(vuAnalyserR.fftSize);
+
+      sourceNode.connect(destNode);
+      destNode.connect(vuAnalyserL);
+      destNode.connect(vuAnalyserR);
+    }
+
+    function sampleVuLevels() {
+      if (!vuAnalyserL || !vuAnalyserR || !vuBufL || !vuBufR) {
+        return { peakL: 0, peakR: 0, rmsL: 0, rmsR: 0, dbL: -100, dbR: -100 };
+      }
+      vuAnalyserL.getFloatTimeDomainData(vuBufL);
+      vuAnalyserR.getFloatTimeDomainData(vuBufR);
+
+      let pL = 0, pR = 0, sumSqL = 0, sumSqR = 0;
+      for (let i = 0; i < vuBufL.length; i++) {
+        const aL = Math.abs(vuBufL[i]);
+        const aR = Math.abs(vuBufR[i]);
+        if (aL > pL) pL = aL;
+        if (aR > pR) pR = aR;
+        sumSqL += vuBufL[i] * vuBufL[i];
+        sumSqR += vuBufR[i] * vuBufR[i];
+        if (aL >= 0.999 || aR >= 0.999) {
+          isClipped = true;
+          clipCount += 1;
+        }
+      }
+
+      const rmsL = Math.sqrt(sumSqL / vuBufL.length);
+      const rmsR = Math.sqrt(sumSqR / vuBufR.length);
+      peakHoldL = Math.max(peakHoldL * 0.985, pL);
+      peakHoldR = Math.max(peakHoldR * 0.985, pR);
+
+      const toDb = (v) => (!Number.isFinite(v) || v <= 1e-6) ? '-60.0' : (20 * Math.log10(Math.min(1, v))).toFixed(1);
+      return {
+        peakL: pL, peakR: pR, rmsL, rmsR,
+        dbL: toDb(Math.max(pL, rmsL)),
+        dbR: toDb(Math.max(pR, rmsR))
+      };
+    }
+    const nodeAudioMap = {}; // nid -> { engineName, channelGain, subBus, inst, prevGate, level, mute }
+
+    function makeNoiseBuffer(ctx) {
+      const len = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + w * 0.029;
+        b1 = 0.985 * b1 + w * 0.032;
+        b2 = 0.950 * b2 + w * 0.048;
+        data[i] = (b0 + b1 + b2 + w * 0.18) * 0.35;
+      }
+      return buf;
+
+    }
+    async function getEngineFactory(engineName) {
+      if (moduleCache[engineName]) return moduleCache[engineName];
+      const mod = await import(`/engines/${encodeURIComponent(engineName)}.js?v=${Date.now()}`);
+      moduleCache[engineName] = mod.createEngine;
+      return mod.createEngine;
+
+    }
+    function destroyNodeAudio(nid) {
+      const entry = nodeAudioMap[nid];
+      if (!entry) return;
+      try { if (entry.inst && typeof entry.inst.destroy === 'function') entry.inst.destroy(); } catch (_) {}
+      try { if (entry.subBus) entry.subBus.disconnect(); } catch (_) {}
+      try { if (entry.channelGain) entry.channelGain.disconnect(); } catch (_) {}
+      delete nodeAudioMap[nid];
+
+    }
+    async function ensureNodeAudio(nid, engineName) {
+      if (!audioCtx || !sumBus) return;
+      const existing = nodeAudioMap[nid];
+      if (existing && existing.engineName === engineName && existing.inst) return;
+
+      destroyNodeAudio(nid);
+      const channelGain = audioCtx.createGain();
+      const subBus = audioCtx.createGain();
+      const savedCh = savedMixerState.channels?.[nid];
+      const prevLvl = existing ? existing.level : (savedCh?.level ?? 0.7);
+      const prevMute = existing ? existing.mute : Boolean(savedCh?.mute);
+
+      channelGain.gain.value = prevMute ? 0.0 : prevLvl;
+      subBus.gain.value = 1.0;
+      subBus.connect(channelGain);
+      channelGain.connect(sumBus);
+
+      nodeAudioMap[nid] = {
+        engineName,
+        channelGain,
+        subBus,
+        inst: null,
+        prevGate: 0,
+        level: prevLvl,
+        mute: prevMute
+      };
+
+      try {
+        const factory = await getEngineFactory(engineName);
+        if (!factory) return;
+        if (!nodeAudioMap[nid] || nodeAudioMap[nid].engineName !== engineName) return;
+        const inst = factory({ audioCtx, out: subBus, makeNoiseBuffer });
+        nodeAudioMap[nid].inst = inst;
+      } catch (err) {
+        console.error('Fehler beim Laden der Node-Engine:', nid, engineName, err);
+      }
+
+    }
+
+    let realtimeBusNode = null;
+    function mountRealtimeBusWorklet(ctx, inNode, outNode) {
+      if (!ctx || !inNode || !outNode) return;
+      inNode.connect(outNode);
+      if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return;
+      const processorCode = `
+        class SynapsRealtimeBusProcessor extends AudioWorkletProcessor {
+          static get parameterDescriptors() {
+            return [
+              { name: 'busGain', defaultValue: 1.0, minValue: 0.0, maxValue: 16.0, automationRate: 'a-rate' },
+              { name: 'softClip', defaultValue: 0.85, minValue: 0.1, maxValue: 1.0, automationRate: 'k-rate' }
+            ];
+          }
+          constructor() {
+            super();
+            this.curGain = 1.0;
+          }
+          process(inputs, outputs, parameters) {
+            const input = inputs[0];
+            const output = outputs[0];
+            if (!input || !output || input.length === 0) return true;
+            const gainParam = parameters.busGain;
+            const clipThr = Math.max(0.1, Math.min(1.0, parameters.softClip[0] ?? 0.85));
+            const alpha = 1.0 - Math.exp(-1.0 / (0.015 * sampleRate));
+
+            for (let ch = 0; ch < output.length; ch++) {
+              const inCh = input[ch] || input[0];
+              const outCh = output[ch];
+              if (!inCh || !outCh) continue;
+              let g = this.curGain;
+              for (let i = 0; i < outCh.length; i++) {
+                const targetG = gainParam.length > 1 ? gainParam[i] : gainParam[0];
+                g += (targetG - g) * alpha;
+                let s = inCh[i] * g;
+                if (Math.abs(s) > clipThr) {
+                  const sign = s < 0 ? -1 : 1;
+                  const excess = Math.abs(s) - clipThr;
+                  s = sign * (clipThr + (1.0 - clipThr) * Math.tanh(excess / Math.max(0.05, 1.0 - clipThr)));
+                }
+                outCh[i] = s;
+              }
+              if (ch === output.length - 1) this.curGain = g;
+            }
+            return true;
+          }
+        }
+        registerProcessor('synaps-realtime-bus', SynapsRealtimeBusProcessor);
+      `;
+      const blob = new Blob([processorCode], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      ctx.audioWorklet.addModule(url).then(() => {
+        URL.revokeObjectURL(url);
+        const node = new AudioWorkletNode(ctx, 'synaps-realtime-bus', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2]
+        });
+        try { inNode.disconnect(outNode); } catch (_) {}
+        inNode.connect(node);
+        node.connect(outNode);
+        realtimeBusNode = node;
+      }).catch((err) => {
+        URL.revokeObjectURL(url);
+        console.warn('AudioWorklet fallback aktiv:', err);
+      });
+    }
+
+    function initAudio() {
+        if (audioCtx) return;
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new Ctx();
+        sumBus = audioCtx.createGain();
+        const preMaster = audioCtx.createGain();
+        masterGain = audioCtx.createGain();
+        sumBus.gain.value = 1.0;
+        preMaster.gain.value = 1.0;
+        masterGain.gain.value = 0.0;
+        mountRealtimeBusWorklet(audioCtx, sumBus, preMaster);
+        preMaster.connect(masterGain);
+        setupMasterMetering(audioCtx, preMaster, masterGain);
+        masterGain.connect(audioCtx.destination);
+      }
+
+    function toggleMuteAllChannels() {
+      const entries = Object.values(nodeAudioMap);
+      if (!entries.length) return;
+      const anyUnmuted = entries.some(e => !e.mute);
+      for (const e of entries) {
+        e.mute = anyUnmuted;
+      }
+      updateMixerParams();
+      if (latestStatus) renderMixerStrip(latestStatus.nodes || {});
+      persistMixerState();
+    }
+
+    function updateVuAndTelemetry(normScale = 1.0, activeCount = 0) {
+      const { peakL, peakR, dbL, dbR } = sampleVuLevels();
+      const pctL = Math.max(0, Math.min(100, peakL * 100));
+      const pctR = Math.max(0, Math.min(100, peakR * 100));
+      const pHoldL = Math.max(0, Math.min(100, peakHoldL * 100));
+      const pHoldR = Math.max(0, Math.min(100, peakHoldR * 100));
+
+      const barL = document.getElementById('vuBarL');
+      const barR = document.getElementById('vuBarR');
+      const pkL = document.getElementById('vuPeakL');
+      const pkR = document.getElementById('vuPeakR');
+      const txtL = document.getElementById('vuDbL');
+      const txtR = document.getElementById('vuDbR');
+      const clipEl = document.getElementById('vuClipBadge');
+      const telEl = document.getElementById('mixerTelemetrie');
+
+      if (barL) barL.style.width = pctL.toFixed(1) + '%';
+      if (barR) barR.style.width = pctR.toFixed(1) + '%';
+      if (pkL) pkL.style.left = pHoldL.toFixed(1) + '%';
+      if (pkR) pkR.style.left = pHoldR.toFixed(1) + '%';
+      if (txtL) txtL.textContent = dbL === '-inf' ? '-inf' : dbL + ' dB';
+      if (txtR) txtR.textContent = dbR === '-inf' ? '-inf' : dbR + ' dB';
+
+      if (clipEl) {
+        if (isClipped) {
+          clipEl.textContent = `CLIP! (${clipCount})`;
+          clipEl.style.borderColor = '#ef4444';
+          clipEl.style.background = 'rgba(239,68,68,0.22)';
+          clipEl.style.color = '#fca5a5';
+        } else {
+          clipEl.textContent = `CLIP: OK (${clipCount})`;
+          clipEl.style.borderColor = '#334155';
+          clipEl.style.background = '#111827';
+          clipEl.style.color = '#94a3b8';
+        }
+      }
+
+      if (telEl) {
+        const st = audioCtx ? `${audioCtx.state} · ${audioCtx.sampleRate}Hz` : 'aus';
+        const ag = autoNormEnabled ? autoNormGain.toFixed(2) + 'x' : 'aus';
+        telEl.textContent = `Ctx: ${st} · Norm: ${normScale.toFixed(2)} · Auto: ${ag} · Nodes: ${activeCount}`;
+      }
+    }
+
+    let gestureAudioTriggered = false;
+
+    async function triggerAudioOnFirstGesture() {
+      if (gestureAudioTriggered) return;
+      gestureAudioTriggered = true;
+
+      try {
+        if (!audioCtx || !masterGain || masterGain.gain.value <= 0.0001) {
+          if (typeof toggleAudio === 'function') {
+            await toggleAudio();
+          }
+        }
+        if (audioCtx && audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        if (audioCtx && masterGain && audioCtx.state === 'running') {
+          const vol = parseFloat(document.getElementById('audioVol')?.value || '0.18') || 0.18;
+          masterGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.02);
+          const btn = document.getElementById('audioToggleBtn');
+          if (btn) btn.textContent = 'Mixer aus';
+        }
+      } catch (err) {
+        console.error('First gesture audio start failed:', err);
+        gestureAudioTriggered = false;
+      }
+    }
+
+    function armMixerAutostartListeners() {
+      const handler = () => {
+        window.removeEventListener('pointerdown', handler, false);
+        window.removeEventListener('keydown', handler, false);
+        triggerAudioOnFirstGesture();
+      };
+      window.addEventListener('pointerdown', handler, false);
+      window.addEventListener('keydown', handler, false);
+    }
+
+    window.tryActivateMixerOnGesture = triggerAudioOnFirstGesture;
+    armMixerAutostartListeners();
+
+    function applyUrl(url) {
+      if (!url) return;
+      if (typeof refresh === 'function') refresh();
+    }
+    window.applyUrl = applyUrl;
+
+    async function toggleAudio() {
+      initAudio();
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+      if (latestStatus && latestStatus.nodes) {
+        for (const [nid, n] of Object.entries(latestStatus.nodes)) {
+          if (typeof isEspAudioNode === 'function' && !isEspAudioNode(n.role, nid)) continue;
+          await ensureNodeAudio(nid, n.engine || 'water_esp');
+        }
+      }
+      const isRunning = masterGain.gain.value > 0.0001;
+      const now = audioCtx.currentTime;
+      const vol = parseFloat(document.getElementById('audioVol').value) || 0.45;
+      masterBoost = parseFloat(document.getElementById('audioBoost').value) || 1.60;
+      const effectiveGain = Math.min(2.5, vol * masterBoost);
+      masterGain.gain.setTargetAtTime(isRunning ? 0.0 : effectiveGain, now, 0.03);
+      document.getElementById('audioToggleBtn').textContent = isRunning ? 'Mixer starten' : 'Mixer aus';
+      updateMixerStatusText();
+      persistMixerState();
+    }
+
+    function updateMixerParams() {
+      const volEl = document.getElementById('audioVol');
+      const boostEl = document.getElementById('audioBoost');
+      const modEl = document.getElementById('audioCvMod');
+      const vol = volEl ? (parseFloat(volEl.value) || 0.45) : 0.45;
+      masterBoost = boostEl ? (parseFloat(boostEl.value) || 1.60) : 1.60;
+      const modVal = modEl ? (parseFloat(modEl.value) || 1.0) : 1.0;
+
+      const volValEl = document.getElementById('audioVolVal');
+      const boostValEl = document.getElementById('audioBoostVal');
+      const modValEl = document.getElementById('audioCvModVal');
+      if (volValEl) volValEl.textContent = vol.toFixed(2);
+      if (boostValEl) boostValEl.textContent = masterBoost.toFixed(2) + 'x';
+      if (modValEl) modValEl.textContent = modVal.toFixed(2);
+
+      if (!audioCtx || !masterGain) return;
+      const isRunning = document.getElementById('audioToggleBtn').textContent === 'Mixer aus';
+      const effectiveGain = Math.min(2.5, vol * masterBoost);
+      masterGain.gain.setTargetAtTime(isRunning ? effectiveGain : 0.0, audioCtx.currentTime, 0.03);
+      for (const [nid, entry] of Object.entries(nodeAudioMap)) {
+        const target = entry.mute ? 0.0 : entry.level;
+        entry.channelGain.gain.setTargetAtTime(target, audioCtx.currentTime, 0.04);
+      }
+      updateMixerStatusText();
+      persistMixerState();
+    }
+
+
+        function updateMixerStatusText() {
+      const isRunning = audioCtx && masterGain && masterGain.gain.value > 0.0001;
+      const activeCount = Object.keys(nodeAudioMap).length;
+      document.getElementById('mixerStatus').textContent =
+        `${isRunning ? 'SUMME AKTIV' : 'SUMME AUS'} · ${activeCount} KNOTEN-KANÄLE`;
+    }
+
+
+        function setChannelLevel(nid, val) {
+      const v = Math.max(0, Math.min(1, parseFloat(val) || 0));
+      if (!nodeAudioMap[nid]) nodeAudioMap[nid] = { level: v, mute: false };
+      nodeAudioMap[nid].level = v;
+      persistMixerState();
+      if (audioCtx && nodeAudioMap[nid].channelGain && !nodeAudioMap[nid].mute) {
+        nodeAudioMap[nid].channelGain.gain.setTargetAtTime(v, audioCtx.currentTime, 0.04);
+  }
+    }
+
+        function toggleChannelMute(nid) {
+      if (!nodeAudioMap[nid]) nodeAudioMap[nid] = { level: 0.7, mute: false };
+      nodeAudioMap[nid].mute = !nodeAudioMap[nid].mute;
+      persistMixerState();
+      if (audioCtx && nodeAudioMap[nid].channelGain) {
+        const target = nodeAudioMap[nid].mute ? 0.0 : nodeAudioMap[nid].level;
+        nodeAudioMap[nid].channelGain.gain.setTargetAtTime(target, audioCtx.currentTime, 0.04);
+      }
+      if (latestStatus) renderMixerStrip(latestStatus.nodes || {});
+    }
+
+
+        function renderMixerStrip(nodes) {
+      const strip = document.getElementById('mixerChannels');
+      const entries = Object.entries(nodes).filter(([nid, n]) => isEspAudioNode(n.role, nid));
+      if (!entries.length) {
+        strip.innerHTML = '<span style="font-size:0.82rem; color:var(--muted);">Keine synapsESP-Audio-Knoten aktiv (synapsPI liefert nur CV/Gate).</span>';
+        return;
+      }
+      strip.innerHTML = entries.map(([nid, n]) => {
+        const savedCh = savedMixerState.channels?.[nid];
+        const st = nodeAudioMap[nid] || { level: savedCh?.level ?? 0.7, mute: Boolean(savedCh?.mute) };
+        return `
+          <div class="mixer-ch">
+            <strong>${nid}</strong>
+            <span style="color:var(--accent);">[${n.engine || 'water_esp'}]</span>
+            <input type="range" min="0" max="1" step="0.02" value="${st.level}" oninput="setChannelLevel('${nid}', this.value)" style="width:68px;" />
+            <button class="${st.mute ? 'danger' : 'secondary'}" style="padding:2px 7px; font-size:0.74rem;" onclick="toggleChannelMute('${nid}')">${st.mute ? 'MUTE' : 'ON'}</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+
+        let lastAudioFramePerf = performance.now();
+        let audioFrameRafId = null;
+    if (typeof autoNormEnabled === 'undefined') window.autoNormEnabled = true;
+    if (typeof autoNormGain === 'undefined') window.autoNormGain = 1.0;
+
+    function toggleAutoNormalizer() {
+      autoNormEnabled = !autoNormEnabled;
+      if (!autoNormEnabled) autoNormGain = 1.0;
+      const btn = document.getElementById('autoNormBtn');
+      if (btn) btn.textContent = autoNormEnabled ? 'Auto-Norm: AN' : 'Auto-Norm: AUS';
+    }
+    window.toggleAutoNormalizer = toggleAutoNormalizer;
+
+    function updateAutoNormalizer(dtSec, hasActiveNodes) {
+      if (!Number.isFinite(autoNormGain)) autoNormGain = 1.0;
+      if (!autoNormEnabled || !hasActiveNodes || !audioCtx || audioCtx.state !== 'running') {
+        autoNormGain += (1.0 - autoNormGain) * (1.0 - Math.exp(-dtSec / 0.5));
+        return;
+      }
+      const pL = Number.isFinite(peakHoldL) ? peakHoldL : 0;
+      const pR = Number.isFinite(peakHoldR) ? peakHoldR : 0;
+      const peakMax = Math.max(pL, pR);
+      if (!Number.isFinite(peakMax) || peakMax < 1e-5) {
+        autoNormGain += (1.0 - autoNormGain) * (1.0 - Math.exp(-dtSec / 0.6));
+        return;
+      }
+      const targetPeak = 0.45;
+      const desired = Math.max(1.0, Math.min(12.0, targetPeak / peakMax));
+      const tau = desired < autoNormGain ? 0.14 : 0.6;
+      autoNormGain += (desired - autoNormGain) * (1.0 - Math.exp(-dtSec / tau));
+    }
+    window.updateAutoNormalizer = updateAutoNormalizer;
+    function slewValue(prev, next, dtSec, tau = 0.045) {
+      const pVal = Number.isFinite(prev) ? prev : 0;
+      const nVal = Number.isFinite(next) ? next : pVal;
+      const dt = Math.max(0, Number.isFinite(dtSec) ? dtSec : 0.02);
+      const alpha = 1.0 - Math.exp(-dt / Math.max(0.005, tau));
+      return pVal + (nVal - pVal) * alpha;
+    }
+    window.slewValue = slewValue;
+
+    function smoothParam(param, target, now, tc = 0.035) {
+      if (!param || typeof param.setTargetAtTime !== 'function') return;
+      const val = Number.isFinite(target) ? target : 0;
+      const t = Number.isFinite(now) ? now : (typeof audioCtx !== 'undefined' && audioCtx ? audioCtx.currentTime : 0);
+      try {
+        param.setTargetAtTime(val, t, Math.max(0.005, tc));
+      } catch (_) {
+        param.value = val;
+      }
+    }
+    window.smoothParam = smoothParam;
+
+
+
+        function tickInterpolatedAudio(perfNow) {
+          const dtSec = Math.max(0.002, Math.min(0.1, (perfNow - lastAudioFramePerf) / 1000));
+          lastAudioFramePerf = perfNow;
+
+          if (audioCtx && audioCtx.state === 'running') {
+            const modAmt = Math.max(0, Math.min(2.5, parseFloat(document.getElementById('audioCvMod').value) || 1.0));
+            const baseHz = Math.max(35, Math.min(880, parseFloat(document.getElementById('audioBaseHz').value) || 110));
+            const now = audioCtx.currentTime;
+            const alpha = 1.0 - Math.exp(-dtSec / 0.22);
+            const activeEntries = Object.values(nodeAudioMap).filter(e => e && e.inst && e.latestNode);
+            const normScale = Math.min(1.35, 1.0 / Math.sqrt(Math.max(0.55, activeEntries.length * 0.65)));
+
+            for (const entry of activeEntries) {
+                const target = entry.targetCvs || [0, 0, 0, 0];
+                if (!entry.interpCvs) entry.interpCvs = [0, 0, 0, 0];
+                for (let k = 0; k < 4; k++) {
+                  const rawT = Number.isFinite(target[k]) ? Math.max(-1.5, Math.min(1.5, target[k])) : 0;
+                  entry.interpCvs[k] = slewValue(entry.interpCvs[k], rawT, dtSec, 0.045);
+                }
+
+                const engName = entry.latestNode.engine || 'water_esp';
+                if (entry._lastEngine && entry._lastEngine !== engName && entry.channelGain) {
+                  const baseLvl = entry.mute ? 0.0 : (Number.isFinite(entry.level) ? entry.level : 0.7);
+                  smoothParam(entry.channelGain.gain, baseLvl * 0.1, now, 0.025);
+                  smoothParam(entry.channelGain.gain, baseLvl, now + 0.035, 0.055);
+                }
+                entry._lastEngine = engName;
+
+                if (!entry._spawnFaded && entry.channelGain) {
+                  const baseLvl = entry.mute ? 0.0 : (Number.isFinite(entry.level) ? entry.level : 0.7);
+                  entry.channelGain.gain.setValueAtTime(0.0001, now);
+                  smoothParam(entry.channelGain.gain, baseLvl, now, 0.075);
+                  entry._spawnFaded = true;
+                }
+
+                const cv0 = entry.interpCvs[0] * modAmt;
+                const cv1 = entry.interpCvs[1] * modAmt;
+                const cv2 = entry.interpCvs[2] * modAmt;
+                const cv3 = entry.interpCvs[3] * modAmt;
+                const f0 = baseHz * Math.pow(2, cv0 * 0.85);
+
+              if (typeof entry.inst.update === 'function') {
+                entry.inst.update({
+                  now,
+                  f0,
+                  cv0,
+                  cv1,
+                  cv2,
+                  cv3,
+                  modAmt,
+                  params: getNodeEngineParams(entry.nid, engName),
+                  nodeId: entry.nid,
+                  nodeData: entry.latestNode,
+                  statusData: entry.latestStatus
+                });
+              }
+            }
+
+            if (sumBus) {
+              const targetBusGain = normScale * (autoNormEnabled ? autoNormGain : 1.0);
+              sumBus.gain.setTargetAtTime(Math.min(12.0, targetBusGain), now, 0.08);
+            }
+            const knownCount = Math.max(activeEntries.length, Object.keys(nodeAudioMap).length);
+            updateVuAndTelemetry(normScale, knownCount);
+            updateAutoNormalizer(dtSec, knownCount > 0);
+          } else {
+            updateVuAndTelemetry(1.0, Object.keys(nodeAudioMap).length);
+          }
+
+          audioFrameRafId = requestAnimationFrame(tickInterpolatedAudio);
+        }
+
+        if (!audioFrameRafId) {
+          audioFrameRafId = requestAnimationFrame(tickInterpolatedAudio);
+        }
+
+        function updateAudioFromStatus(statusData) {
+      const allNodes = statusData.nodes || {};
+      const nodes = Object.fromEntries(
+        Object.entries(allNodes).filter(([nid, n]) => isEspAudioNode(n.role, nid))
+      );
+      const activeIds = new Set(Object.keys(nodes));
+      for (const existingId of Object.keys(nodeAudioMap)) {
+        if (!activeIds.has(existingId)) destroyNodeAudio(existingId);
+      }
+
+      for (const [nid, n] of Object.entries(nodes)) {
+        if (typeof isEspAudioNode === 'function' && !isEspAudioNode(n.role, nid)) {
+          if (nodeAudioMap[nid]) destroyNodeAudio(nid);
+          continue;
+        }
+        const engName = n.engine || 'water_esp';
+        if (audioCtx) ensureNodeAudio(nid, engName);
+        const entry = nodeAudioMap[nid];
+        if (!entry || !entry.inst) continue;
+
+        const cvs = n.cv_out || [0, 0, 0, 0];
+        entry.nid = nid;
+        entry.latestNode = n;
+        entry.latestStatus = statusData;
+        entry.targetCvs = [
+          Number(cvs[0]) || 0,
+          Number(cvs[1]) || 0,
+          Number(cvs[2]) || 0,
+          Number(cvs[3]) || 0
+        ];
+        if (!entry.interpCvs) {
+          entry.interpCvs = [...entry.targetCvs];
+        }
+
+        const gOut = n.gate_out ? 1 : 0;
+        if (gOut && !entry.prevGate && audioCtx && audioCtx.state === 'running' && typeof entry.inst.onGate === 'function') {
+          entry.inst.onGate({ audioCtx, targetGain: entry.subBus, nodeId: nid, nodeData: n, statusData });
+        }
+        entry.prevGate = gOut;
+      }
+
+      updateMixerStatusText();
+      persistMixerState();
+    }
+
+
+        async function setNodeEngine(nodeId, engineName) {
+      await fetch(`/api/nodes/${encodeURIComponent(nodeId)}/engine`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ engine: engineName })
+      });
+      if (audioCtx && audioCtx.state === 'running') {
+        await ensureNodeAudio(nodeId, engineName);
+      }
+      refresh();
+    }
+
+
+        async function populateEngines() {
+      try {
+        const res = await fetch('/api/engines', { signal: AbortSignal.timeout(3000) });
+        const list = await res.json();
+        if (Array.isArray(list) && list.length > 0) {
+          availableEngines = list;
+        }
+      } catch (_) {}
+
+      const addSel = document.getElementById('addEngine');
+      const prev = addSel.value;
+      addSel.innerHTML = '';
+      for (const item of availableEngines) {
+        const opt = document.createElement('option');
+        opt.value = item.id;
+        opt.textContent = item.label;
+        addSel.appendChild(opt);
+      }
+      if (availableEngines.some(x => x.id === prev)) addSel.value = prev;
+    }
+
+
+        function syncNodeSelects(nodeIds) {
+      const sel = document.getElementById('cvNodeSelect');
+      const prevCvSel = sel.value;
+      sel.innerHTML = '<option value="__all__">Alle (Mittelwert)</option>';
+      for (const nid of nodeIds) {
+        const opt = document.createElement('option');
+        opt.value = nid;
+        opt.textContent = nid;
+        sel.appendChild(opt);
+      }
+      if (prevCvSel === '__all__' || nodeIds.includes(prevCvSel)) {
+        sel.value = prevCvSel;
+      }
+
+      for (const id of ['cableSrcNode', 'cableDstNode']) {
+        const el = document.getElementById(id);
+        const prev = el.value;
+        el.innerHTML = '';
+        for (const nid of nodeIds) {
+          const opt = document.createElement('option');
+          opt.value = nid;
+          opt.textContent = nid;
+          el.appendChild(opt);
+        }
+        if (nodeIds.includes(prev)) {
+          el.value = prev;
+        } else if (id === 'cableDstNode' && nodeIds.length > 1) {
+          el.value = nodeIds[1];
+  }
+    }
+
+    }
+
+        function pushSample(statusData) {
+      energyHistory.push(Number(statusData.mean_energy) || 0);
+      if (energyHistory.length > MAX_POINTS) energyHistory.shift();
+
+      const nodeIds = Object.keys(statusData.nodes || {});
+      const activeIds = new Set(nodeIds);
+      for (const existingId of Object.keys(cvHistoryByNode)) {
+        if (!activeIds.has(existingId)) delete cvHistoryByNode[existingId];
+      }
+
+      syncNodeSelects(nodeIds);
+
+      for (const [nid, n] of Object.entries(statusData.nodes || {})) {
+        if (!cvHistoryByNode[nid]) cvHistoryByNode[nid] = [];
+        cvHistoryByNode[nid].push((n.cv_out || [0, 0, 0, 0]).map(v => Number(v) || 0));
+        if (cvHistoryByNode[nid].length > MAX_POINTS) cvHistoryByNode[nid].shift();
+  }
+    }
+
+        function renderCables(cables) {
+      const list = document.getElementById('cableList');
+      document.getElementById('cableCountBadge').textContent = `${cables.length} Kabel`;
+      if (!cables.length) {
+        list.innerHTML = '<span style="font-size:0.84rem; color:var(--muted);">Keine Patch-Kabel aktiv.</span>';
+        return;
+      }
+      list.innerHTML = cables.map((c, idx) => `
+        <div class="cable-chip">
+          <span>#${idx}</span>
+          <strong>${c.src_node}:${c.src_port}</strong>
+          <span>→</span>
+          <strong>${c.dst_node}:${c.dst_port}</strong>
+          <span>| g:${c.gain} d:${c.delay_steps} s:${Number(c.signal).toFixed(2)}</span>
+          <button class="secondary" onclick="window.toggleCable(${idx})">${c.enabled === false ? 'Einschalten' : 'Ausschalten'}</button>
+          <button class="danger" onclick="removeCable(${idx})">Trennen</button>
+        </div>
+      `).join('');
+    }
+
+
+        function drawEnergyChart() {
+      const canvas = document.getElementById('energyChart');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#1b2533';
+      ctx.lineWidth = 1;
+      for (const yNorm of [0.25, 0.5, 0.75]) {
+        const y = h - yNorm * (h - 24) - 12;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+
+      if (energyHistory.length < 2) return;
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.35)');
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+
+      ctx.beginPath();
+      energyHistory.forEach((val, idx) => {
+        const x = (idx / (MAX_POINTS - 1)) * w;
+        const clamped = Math.max(0, Math.min(1, val));
+        const y = h - clamped * (h - 24) - 12;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      const lastX = ((energyHistory.length - 1) / (MAX_POINTS - 1)) * w;
+      ctx.lineTo(lastX, h - 12);
+      ctx.lineTo(0, h - 12);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      energyHistory.forEach((val, idx) => {
+        const x = (idx / (MAX_POINTS - 1)) * w;
+        const clamped = Math.max(0, Math.min(1, val));
+        const y = h - clamped * (h - 24) - 12;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+
+        function drawCvChart() {
+      const canvas = document.getElementById('cvChart');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const midY = h / 2;
+      ctx.strokeStyle = '#253245';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(w, midY);
+      ctx.stroke();
+
+      const selectedNode = document.getElementById('cvNodeSelect').value;
+      const nodeIds = Object.keys(cvHistoryByNode);
+      if (nodeIds.length === 0) return;
+
+      const seriesPerChannel = [0, 1, 2, 3].map(ch => {
+        if (selectedNode !== '__all__' && cvHistoryByNode[selectedNode]) {
+          return cvHistoryByNode[selectedNode].map(row => row[ch] ?? 0);
+        }
+        const len = Math.max(...nodeIds.map(id => cvHistoryByNode[id].length));
+        const avg = [];
+        for (let i = 0; i < len; i++) {
+          let sum = 0;
+          let cnt = 0;
+          for (const id of nodeIds) {
+            const arr = cvHistoryByNode[id];
+            if (i < arr.length) {
+              sum += arr[i][ch] ?? 0;
+              cnt++;
+            }
+            }
+          avg.push(cnt > 0 ? sum / cnt : 0);
+        }
+        return avg;
+      });
+
+      const colors = ['#34d399', '#fbbf24', '#fb7185', '#c084fc'];
+      seriesPerChannel.forEach((arr, ch) => {
+        if (arr.length < 2) return;
+        ctx.strokeStyle = colors[ch];
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        arr.forEach((val, idx) => {
+          const x = (idx / (MAX_POINTS - 1)) * w;
+          const clamped = Math.max(-1, Math.min(1, val));
+          const y = midY - clamped * ((h / 2) - 12);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      });
+    }
+
+
+        function drawNetwork(statusData) {
+      const svg = document.getElementById('netSvg');
+      const nodes = Object.entries(statusData.nodes || {});
+      const cables = statusData.cables || [];
+      document.getElementById('netStats').textContent = `${nodes.length} Knoten · ${cables.length} Kabel`;
+
+      const width = 900;
+      const height = 310;
+      const cx = width / 2;
+      const cy = height / 2;
+      const rx = Math.min(340, Math.max(130, width * 0.36));
+      const ry = Math.min(105, Math.max(65, height * 0.32));
+
+      const coords = {};
+      nodes.forEach(([nid], idx) => {
+        if (nodes.length === 1) {
+          coords[nid] = { x: cx, y: cy };
+        } else {
+          const angle = -Math.PI / 2 + (2 * Math.PI * idx) / nodes.length;
+          coords[nid] = {
+            x: cx + rx * Math.cos(angle),
+            y: cy + ry * Math.sin(angle)
+          };
+        }
+      });
+
+      let html = `
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+          </marker>
+        </defs>
+      `;
+
+      cables.forEach((c, i) => {
+        const a = coords[c.src_node];
+        const b = coords[c.dst_node];
+        if (!a || !b) return;
+        const mag = Math.min(1, Math.abs(c.signal || 0));
+        const strokeWidth = 1.4 + mag * 3.2;
+        const color = (c.signal || 0) >= 0 ? '#38bdf8' : '#fb7185';
+        const curveOffset = (i % 2 === 0 ? 1 : -1) * 18;
+        const mx = (a.x + b.x) / 2 - (b.y - a.y) * 0.12;
+        const my = (a.y + b.y) / 2 + (b.x - a.x) * 0.12 + curveOffset * 0.35;
+
+        html += `
+          <path d="M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}"
+                fill="none" stroke="${color}" stroke-opacity="${0.35 + mag * 0.65}"
+                stroke-width="${strokeWidth.toFixed(1)}" marker-end="url(#arrow)" />
+        `;
+      });
+
+      nodes.forEach(([nid, n]) => {
+        const p = coords[nid];
+        const energyPct = Math.max(0, Math.min(1, n.energy || 0));
+        const ringColor = n.gate_out ? '#34d399' : '#38bdf8';
+        const isPi = (n.role || '').toLowerCase().includes('pi') || (n.role || '').toLowerCase().includes('europi');
+        const fill = isPi ? '#192a36' : '#17202e';
+
+        html += `
+          <g transform="translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})">
+            <circle r="${(28 + energyPct * 12).toFixed(1)}" fill="${ringColor}" fill-opacity="0.14" />
+            <circle r="26" fill="${fill}" stroke="${ringColor}" stroke-width="2.2" />
+            <text y="-5" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="600" font-family="monospace">${nid}</text>
+            <text y="7" text-anchor="middle" fill="#38bdf8" font-size="8.8" font-family="monospace">${n.engine || 'water_esp'}</text>
+            <text y="18" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-family="monospace">E:${(n.energy || 0).toFixed(2)}</text>
+          </g>
+        `;
+      });
+
+      svg.innerHTML = html;
+    }
+
+
+        async function applyCtrl() {
+      await fetch('/api/control', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          bpm: parseFloat(document.getElementById('bpm').value),
+          time_scale: parseFloat(document.getElementById('scale').value),
+          leak: parseFloat(document.getElementById('leak').value),
+          plasticity_rate: parseFloat(document.getElementById('lr').value),
+          target_energy: parseFloat(document.getElementById('targetEnergy').value),
+          weight_decay: parseFloat(document.getElementById('weightDecay').value)
+        })
+      });
+    }
+
+
+        async function addNodes() {
+      const count = parseInt(document.getElementById('addCount').value, 10) || 1;
+      const role = document.getElementById('addRole').value;
+      const engine = isEspAudioNode(role) ? document.getElementById('addEngine').value : null;
+      const units = parseInt(document.getElementById('addUnits').value, 10) || 24;
+      const leak = parseFloat(document.getElementById('leak').value) || 0.22;
+      const lr = parseFloat(document.getElementById('lr').value) || 0.0025;
+      const targetEnergy = parseFloat(document.getElementById('targetEnergy').value) || 0.32;
+      const weightDecay = parseFloat(document.getElementById('weightDecay').value) || 0.0035;
+      const autoPatch = document.getElementById('addAutoPatch').checked;
+
+      await fetch('/api/nodes/add', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          count,
+          role,
+          engine,
+          units,
+          leak,
+          plasticity_rate: lr,
+          target_energy: targetEnergy,
+          weight_decay: weightDecay,
+          auto_patch: autoPatch
+        })
+      });
+      refresh();
+    }
+
+
+        async function removeNode(nodeId) {
+      destroyNodeAudio(nodeId);
+      await fetch(`/api/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE' });
+      refresh();
+    }
+
+
+        async function addCable() {
+      const src_node = document.getElementById('cableSrcNode').value;
+      const src_port = document.getElementById('cableSrcPort').value;
+      const dst_node = document.getElementById('cableDstNode').value;
+      const dst_port = document.getElementById('cableDstPort').value;
+      const gain = parseFloat(document.getElementById('cableGain').value);
+      const delay_steps = parseInt(document.getElementById('cableDelay').value, 10);
+
+      if (!src_node || !dst_node) return;
+      await fetch('/api/cables/add', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          src_node,
+          src_port,
+          dst_node,
+          dst_port,
+          gain: Number.isFinite(gain) ? gain : 0.6,
+          delay_steps: Number.isFinite(delay_steps) ? delay_steps : 1
+        })
+      });
+      refresh();
+    }
+
+
+
+        async function runAutoPatch() {
+      const method = document.getElementById('autoPatchMethod').value;
+      const density = parseFloat(document.getElementById('autoPatchDensity').value) || 1.0;
+      const replace_existing = document.getElementById('autoPatchReplace').checked;
+      const seedRaw = document.getElementById('autoPatchSeed').value.trim();
+      const seed = seedRaw !== '' ? parseInt(seedRaw, 10) : null;
+
+      await fetch('/api/cables/auto-patch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          method,
+          density,
+          replace_existing,
+          seed: Number.isFinite(seed) ? seed : null
+        })
+      });
+      refresh();
+    }
+
+
+        async function removeCable(index) {
+      await fetch(`/api/cables/${index}`, { method: 'DELETE' });
+      refresh();
+    }
+
+
+        async function kick() {
+      await fetch('/api/kick', {method: 'POST'});
+    }
+
+
+        async function saveSnap() {
+      const label = document.getElementById('snapLabel').value || 'Snapshot';
+      await fetch('/api/snapshot', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({label})
+      });
+      refreshSnaps();
+    }
+
+
+        function renderNodes(nodes) {
+      const container = document.getElementById('nodes');
+      const activeSelect = document.activeElement;
+      if (activeSelect && activeSelect.dataset && activeSelect.dataset.nodeEngineSelect === '1') {
+        return;
+      }
+
+      container.innerHTML = '';
+      for (const [nid, n] of Object.entries(nodes)) {
+        const ePct = Math.max(0, Math.min(100, (n.energy || 0) * 100));
+        const currentEng = n.engine || 'water_esp';
+        const optionsHtml = availableEngines.map(e =>
+          `<option value="${e.id}" ${e.id === currentEng ? 'selected' : ''}>${e.label}</option>`
+        ).join('');
+
+        const isRes = isReservoirNode(n.role, nid);
+        const hasEngine = !isRes && isEspAudioNode(n.role, nid);
+        const engineBlock = isRes ? `
+          <div class="node-engine-row">
+            <span style="color:var(--muted);">Reservoir-Modus:</span>
+            <span style="color:var(--accent);">CV-Puffer &amp; Sporen-Speicher</span>
+          </div>` : hasEngine ? `
+          <div class="node-engine-row">
+            <span style="color:var(--muted);">synapsESP-Engine:</span>
+            <select data-node-engine-select="1" onchange="setNodeEngine('${nid}', this.value)">${optionsHtml}</select>
+          </div>` : `
+          <div class="node-engine-row">
+            <span style="color:var(--muted);">synapsPI-Skript:</span>
+            <select data-node-engine-select="1" onchange="setNodeEngine('${nid}', this.value)">
+              ${piModulesCache.map(pm => `<option value="${pm.id}" ${pm.id === n.engine ? 'selected' : ''}>${pm.label}</option>`).join('')}
+            </select>
+          </div>`;
+
+        const div = document.createElement('div');
+        div.className = 'card';
+        div.innerHTML = `
+          <div class="node-top">
+            <div>
+              <strong>${nid}</strong>
+              <span class="node-role">(${n.role} · ${n.units || '?'}u · ${n.bio ? `${n.bio.colony} G${n.bio.generation} Alter:${Math.round(n.bio.age_sec||0)}/${Math.round(n.bio.max_lifespan_sec||150)}s Vit:${Math.round((n.bio.viability||1)*100)}%` : ''})</span>
+            </div>
+            <button class="danger" onclick="removeNode('${nid}')">Entfernen</button>
+          </div>
+          ${engineBlock}
+          <div style="font-size:0.82rem; color:var(--muted);">Energie: ${(n.energy || 0).toFixed(3)} · GateOut: ${n.gate_out}</div>
+          <div class="meter"><div style="width:${ePct.toFixed(1)}%;"></div></div>
+          <div class="cv-row">CV Out: [${(Array.isArray(n.cv_out) ? n.cv_out : []).map(v => Number(v || 0).toFixed(2)).join(', ')}]</div>
+          <div class="cv-row">CV In:  [${(Array.isArray(n.cv_in) ? n.cv_in : []).map(v => Number(v || 0).toFixed(2)).join(', ')}]</div>
+        `;
+        const bottomParamsHtml = buildBottomParamsHtml(nid, currentEng, isRes);
+        div.innerHTML = div.innerHTML + bottomParamsHtml;
+        container.appendChild(div);
+  }
+      lastNodesCache = nodes;
+      if (typeof window.initCollapsibleCards === 'function') window.initCollapsibleCards();
+    }
+
+    const NODE_PARAM_DEFS = {
+      atomic: [
+        { key: 'FLUX',     label: 'FLUX',     unit: '%',     min: 0,  max: 100,  step: 2,  def: 45 },
+        { key: 'CAR_HZ',   label: 'CAR_HZ',   unit: 'Hz',    min: 60, max: 1200, step: 10, def: 220 },
+        { key: 'FM_IDX',   label: 'FM_IDX',   unit: '%',     min: 0,  max: 100,  step: 2,  def: 40 },
+        { key: 'DECAY',    label: 'DECAY',    unit: '%',     min: 0,  max: 100,  step: 2,  def: 35 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,  max: 100,  step: 2,  def: 55 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',     min: 0,  max: 100,  step: 2,  def: 70 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,  max: 100,  step: 2,  def: 70 },
+        { key: 'PULSE_TRG',label: 'PULSE_TRG',unit: 'PULSE', action: true }
+      ],
+      air: [
+        { key: 'WIND_SPD', label: 'WIND_SPD', unit: '%',  min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'GUST_AMT', label: 'GUST_AMT', unit: '%',  min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'RESO',     label: 'RESO',     unit: '%',  min: 0,   max: 100,  step: 2,  def: 40 },
+        { key: 'TONE_HZ',  label: 'TONE_HZ',  unit: 'Hz', min: 120, max: 2400, step: 20, def: 620 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',  min: 0,   max: 100,  step: 2,  def: 75 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 70 },
+        { key: 'GUST_IMP', label: 'GUST_IMP', unit: 'GUST', action: true }
+      ],
+      mandel_orbit: [
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',  min: 65, max: 440, step: 2, def: 130 },
+        { key: 'ORBIT_SPD',  label: 'ORBIT_SPD',  unit: '%',   min: 0,  max: 100, step: 2, def: 52 },
+        { key: 'C_SPACE',    label: 'C_SPACE',    unit: '%',   min: 0,  max: 100, step: 2, def: 62 },
+        { key: 'FRACT_HARM', label: 'FRACT_HARM', unit: '%',   min: 0,  max: 100, step: 2, def: 68 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',   min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',   min: 0,  max: 100, step: 2, def: 86 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',   min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'ORBIT_TRG',  label: 'ORBIT_TRG',  unit: 'ORBIT', action: true }
+      ],
+      aether: [
+        { key: 'AURORA_HZ', label: 'AURORA_HZ', unit: 'Hz', min: 90, max: 520, step: 2, def: 174 },
+        { key: 'WHISTLER',  label: 'WHISTLER',  unit: '%',  min: 0,  max: 100, step: 2, def: 52 },
+        { key: 'SOLAR_WND', label: 'SOLAR_WND', unit: '%',  min: 0,  max: 100, step: 2, def: 45 },
+        { key: 'SHIMMER',   label: 'SHIMMER',   unit: '%',  min: 0,  max: 100, step: 2, def: 60 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',  min: 0,  max: 100, step: 2, def: 70 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',  min: 0,  max: 100, step: 2, def: 85 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',  min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'VLF_TRG',   label: 'VLF_TRG',   unit: 'TRG', action: true }
+      ],
+      mycelium: [
+        { key: 'MOISTURE',  label: 'MOISTURE',  unit: '%',  min: 0,   max: 100,  step: 2, def: 55 },
+        { key: 'TOXICITY',  label: 'TOXICITY',  unit: '%',  min: 0,   max: 100,  step: 2, def: 35 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',  min: 0,   max: 100,  step: 2, def: 68 },
+        { key: 'SPORE_RM',  label: 'SPORE_RM',  unit: '%',  min: 0,   max: 100,  step: 2, def: 75 },
+        { key: 'FM_DEPTH',  label: 'FM_DEPTH',  unit: '%',  min: 0,   max: 100,  step: 2, def: 45 },
+        { key: 'SPORES',    label: 'SPORES',    unit: '%',  min: 0,   max: 100,  step: 2, def: 48 },
+        { key: 'ROOT',      label: 'ROOT',      unit: 'st', min: -12, max: 12,   step: 1, def: 0 },
+        { key: 'STEREO',    label: 'STEREO',    unit: '%',  min: 0,   max: 100,  step: 2, def: 82 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',  min: 0,   max: 100,  step: 2, def: 65 },
+        { key: 'CLK_STEP',  label: 'CLK_STEP',  unit: '',   min: 0,   max: 1,    step: 1, def: 0, toggle: true },
+        { key: 'SEED',      label: 'SEED',      unit: '',   min: 1,   max: 9999, step: 1, def: 110 },
+        { key: 'SPORE_BR',  label: 'SPORE_BR',  unit: 'TRG', action: true }
+      ]
+    };
+
+    const DEFAULT_GENERIC_PARAMS = [
+      { key: 'DENSITY', label: 'DENSITY', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+      { key: 'TONE',    label: 'TONE',    unit: '%', min: 0, max: 100, step: 2, def: 50 },
+      { key: 'SPACE',   label: 'SPACE',   unit: '%', min: 0, max: 100, step: 2, def: 60 },
+      { key: 'LEVEL',   label: 'LEVEL',   unit: '%', min: 0, max: 100, step: 2, def: 70 }
+    ];
+
+    const NODE_PARAMS_STORAGE_KEY = 'synapsSIM_node_params_v1';
+    const nodeParamStore = (() => {
+      try { return JSON.parse(localStorage.getItem(NODE_PARAMS_STORAGE_KEY) || '{}'); } catch (_) { return {}; }
+    })();
+    const openParamPanels = new Set();
+    let lastNodesCache = null;
+
+    function getParamDefsForEngine(engineName) {
+      return NODE_PARAM_DEFS[engineName] || DEFAULT_GENERIC_PARAMS;
+    }
+
+    function getNodeEngineParams(nid, engineName) {
+      const defs = getParamDefsForEngine(engineName);
+      const saved = (nodeParamStore[nid] && nodeParamStore[nid][engineName]) || {};
+      const out = {};
+      for (const d of defs) {
+        if (d.action) continue;
+        const raw = saved[d.key];
+        out[d.key] = Number.isFinite(Number(raw)) ? Number(raw) : d.def;
+      }
+      return out;
+    }
+
+    function setNodeEngineParam(nid, engineName, key, val) {
+      if (!nodeParamStore[nid]) nodeParamStore[nid] = {};
+      if (!nodeParamStore[nid][engineName]) nodeParamStore[nid][engineName] = {};
+      nodeParamStore[nid][engineName][key] = Number(val);
+      try { localStorage.setItem(NODE_PARAMS_STORAGE_KEY, JSON.stringify(nodeParamStore)); } catch (_) {}
+      const valEl = document.getElementById(`pval_${nid}_${key}`);
+      if (valEl) valEl.textContent = String(val);
+    }
+
+    function resetNodeEngineParams(nid, engineName) {
+      if (nodeParamStore[nid]) {
+        delete nodeParamStore[nid][engineName];
+        try { localStorage.setItem(NODE_PARAMS_STORAGE_KEY, JSON.stringify(nodeParamStore)); } catch (_) {}
+      }
+      if (lastNodesCache) renderNodes(lastNodesCache);
+    }
+
+    function triggerNodeParamAction(nid, engineName) {
+      const entry = nodeAudioMap[nid];
+      const nData = (lastNodesCache && lastNodesCache[nid]) || {};
+      const params = getNodeEngineParams(nid, engineName);
+      if (entry && entry.inst && typeof entry.inst.onGate === 'function') {
+        entry.inst.onGate({
+          audioCtx,
+          targetGain: entry.subBus,
+          nodeId: nid,
+          nodeData: nData,
+          params,
+          modAmt: Math.max(0, Math.min(2.5, parseFloat(document.getElementById('audioCvMod')?.value) || 1.0))
+        });
+      }
+    }
+
+    function toggleNodeParamPanel(nid) {
+      const panelEl = document.getElementById(`ppanel_${nid}`);
+      const btnEl = document.getElementById(`pbtn_${nid}`);
+      const resetEl = document.getElementById(`preset_${nid}`);
+      let isOpenNow = false;
+      if (openParamPanels.has(nid)) {
+        openParamPanels.delete(nid);
+        isOpenNow = false;
+      } else {
+        openParamPanels.add(nid);
+        isOpenNow = true;
+      }
+      if (panelEl) panelEl.style.display = isOpenNow ? 'block' : 'none';
+      if (btnEl) {
+        const cnt = btnEl.dataset.paramCount || '';
+        btnEl.textContent = isOpenNow ? '▾ Menü ausblenden' : `▸ ESP-Menü${cnt ? ' (' + cnt + ')' : ''}`;
+      }
+      if (resetEl) resetEl.style.display = isOpenNow ? 'inline-block' : 'none';
+    }
+
+    function buildBottomParamsHtml(nid, engName, isRes) {
+      if (isRes) return '';
+      const defs = getParamDefsForEngine(engName);
+      const vals = getNodeEngineParams(nid, engName);
+      const isOpen = openParamPanels.has(nid);
+      const rowsHtml = defs.map(d => {
+        if (d.action) {
+          return `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-top:1px solid #1a2432;">
+              <span style="font-family:monospace; font-size:0.76rem; color:#cbd5e1;">${d.label}</span>
+              <button type="button" class="secondary" style="padding:2px 8px; font-size:0.74rem;" onclick="triggerNodeParamAction('${nid}', '${engName}')">Trigger (${d.unit || 'TRG'})</button>
+            </div>`;
+        }
+        const cur = vals[d.key] ?? d.def;
+        const unitStr = d.toggle ? (cur ? 'ON' : 'OFF') : `${cur}${d.unit ? ' ' + d.unit : ''}`;
+        const fmtExpr = d.toggle ? `(Number(this.value) ? 'ON' : 'OFF')` : `this.value + '${d.unit ? ' ' + d.unit : ''}'`;
+        return `
+          <div style="padding:4px 0; border-top:1px solid #1a2432;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-family:monospace; font-size:0.75rem; margin-bottom:2px;">
+              <span style="color:#94a3b8;">${d.label}</span>
+              <span id="pval_${nid}_${d.key}" style="color:#e2e8f0;">${unitStr}</span>
+            </div>
+            <input type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${cur}"
+              style="width:100%; accent-color:#38bdf8; cursor:pointer;"
+              oninput="setNodeEngineParam('${nid}', '${engName}', '${d.key}', this.value); const u = document.getElementById('pval_${nid}_${d.key}'); if (u) u.textContent = ${fmtExpr};">
+          </div>`;
+      }).join('');
+
+      return `
+        <div style="margin-top:8px; padding-top:6px; border-top:1px solid #223044;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <button id="pbtn_${nid}" type="button" class="secondary" data-param-count="${defs.length}" style="padding:3px 8px; font-size:0.75rem;" onclick="toggleNodeParamPanel('${nid}')">
+              ${isOpen ? '▾ Menü ausblenden' : '▸ ESP-Menü (' + defs.length + ')'}
+            </button>
+            <button id="preset_${nid}" type="button" class="secondary" style="display:${isOpen ? 'inline-block' : 'none'}; padding:3px 7px; font-size:0.72rem;" onclick="resetNodeEngineParams('${nid}', '${engName}')">Reset</button>
+          </div>
+          <div id="ppanel_${nid}" style="display:${isOpen ? 'block' : 'none'}; margin-top:6px; background:#090c11; border:1px solid #1e293b; border-radius:8px; padding:4px 8px;">${rowsHtml}</div>
+        </div>`;
+    }
+
+
+
+        
+    function syncBioFormFromStatus(cfg) {
+      if (!cfg) return;
+      const fixedSel = document.getElementById('bioFixedEngine');
+      if (fixedSel && !fixedSel.options.length && Array.isArray(availableEngines)) {
+        fixedSel.innerHTML = availableEngines.map(e => `<option value="${e.id}">${e.label} (${e.id})</option>`).join('');
+      }
+      const setVal = (id, val, isChk = false) => {
+        const el = document.getElementById(id);
+        if (!el || document.activeElement === el) return;
+        if (isChk) el.checked = Boolean(val);
+        else el.value = val;
+      };
+      setVal('bioMutEnabled', cfg.engine_mutation_enabled !== false, true);
+      setVal('bioMutMode', cfg.mutation_mode || 'random_pool');
+      if (cfg.fixed_engine) setVal('bioFixedEngine', cfg.fixed_engine);
+      setVal('bioMaxLifespan', cfg.default_max_lifespan_sec ?? 150);
+      setVal('bioMinViability', cfg.min_viability ?? 0.08);
+      setVal('bioEnergyTol', cfg.energy_tolerance ?? 0.22);
+      setVal('bioVitGain', cfg.viability_gain_rate ?? 0.015);
+      setVal('bioVitLoss', cfg.viability_loss_rate ?? 0.025);
+      setVal('bioDriftRate', cfg.drift_rate ?? 0.004);
+      setVal('bioEnginePool', Array.isArray(cfg.engine_pool) ? cfg.engine_pool.join(', ') : '');
+    }
+
+    async function saveBioConfig() {
+      const poolRaw = (document.getElementById('bioEnginePool')?.value || '');
+      const enginePool = poolRaw.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+      const payload = {
+        engine_mutation_enabled: Boolean(document.getElementById('bioMutEnabled')?.checked),
+        mutation_mode: document.getElementById('bioMutMode')?.value || 'random_pool',
+        fixed_engine: document.getElementById('bioFixedEngine')?.value || '',
+        default_max_lifespan_sec: parseFloat(document.getElementById('bioMaxLifespan')?.value || '150'),
+        min_viability: parseFloat(document.getElementById('bioMinViability')?.value || '0.08'),
+        energy_tolerance: parseFloat(document.getElementById('bioEnergyTol')?.value || '0.22'),
+        viability_gain_rate: parseFloat(document.getElementById('bioVitGain')?.value || '0.015'),
+        viability_loss_rate: parseFloat(document.getElementById('bioVitLoss')?.value || '0.025'),
+        drift_rate: parseFloat(document.getElementById('bioDriftRate')?.value || '0.004'),
+        engine_pool: enginePool,
+      };
+      await fetch('/api/bio/settings', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+      });
+      await refresh();
+    }
+
+    async function refresh() {
+      let d = null;
+      try {
+        const res = await fetch('/api/status', { signal: AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        d = await res.json();
+        latestStatus = d;
+        if (d && d.bio_config) syncBioFormFromStatus(d.bio_config);
+        const mutEl = document.getElementById('bioMutationsLog');
+        const mutSt = document.getElementById('bioMutStatus');
+        if (mutSt) {
+          mutSt.textContent = (d && d.bio_config && d.bio_config.engine_mutation_enabled === false)
+            ? 'Engine-Mutation aus'
+            : 'Engine-Mutation aktiv';
+        }
+        if (mutEl) {
+          const list = Array.isArray(d && d.bio_mutations) ? d.bio_mutations : [];
+          if (!list.length) {
+            mutEl.textContent = 'Noch keine Spross-/Mutations-Ereignisse protokolliert.';
+          } else {
+            mutEl.textContent = list.map(m => {
+              const engPart = m.changed ? `Engine: ${m.old_engine} -> ${m.new_engine}` : `Engine unverändert (${m.new_engine})`;
+              return `[t=${m.sim_time}s] ${m.old_node} -> ${m.new_node} (G${m.generation}, Grund: ${m.reason}) | ${engPart}`;
+            }).join('\n');
+          }
+        }
+      } catch (err) {
+        console.error('refresh() fetch error:', err);
+        const metaEl = document.getElementById('meta');
+        if (metaEl) metaEl.textContent = 'API-Fehler: ' + (err && err.message ? err.message : err);
+        return;
+      }
+
+      try {
+        const metaEl = document.getElementById('meta');
+        if (metaEl) {
+          metaEl.textContent = `Sim-Zeit: ${(Number(d.sim_time) || 0).toFixed(1)}s · BPM: ${d.bpm ?? '-'} · Speed: ${d.time_scale ?? '-'}x · Macro: ${d.macro_mod ?? '-'} · Energie: ${Number(d.mean_energy ?? 0).toFixed(4)}`;
+        }
+        const phaseEl = document.getElementById('phaseBadge');
+        if (phaseEl) phaseEl.textContent = `PHASE: ${String(d.phase || '-').toUpperCase()}`;
+      } catch (err) {
+        console.error('meta update error:', err);
+      }
+
+      const steps = [
+        () => pushSample(d),
+        () => updateAudioFromStatus(d),
+        () => renderMixerStrip(d.nodes || {}),
+        () => renderCables(d.cables || []),
+        () => drawNetwork(d),
+        () => drawEnergyChart(),
+        () => drawCvChart(),
+        () => {
+          if (Array.isArray(d.pi_modules) && d.pi_modules.length) window.piModulesCache = d.pi_modules;
+          if (typeof window.renderModulators === 'function') window.renderModulators(d.modulators || [], d);
+        },
+        () => renderNodes(d.nodes || {})
+      ];
+      for (const fn of steps) {
+        try { fn(); } catch (err) { console.error('refresh step error:', err); }
+      }
+    }
+
+
+        async function refreshSnaps() {
+      const res = await fetch('/api/snapshots');
+      const s = await res.json();
+      document.getElementById('snaps').textContent = JSON.stringify(s, null, 2);
+    }
+
+
+
+    function isReservoirNode(role, nodeId = '') {
+      const idStr = String(nodeId || '').toLowerCase();
+      const roleStr = String(role || '').toLowerCase();
+      return roleStr.includes('reservoir') || idStr.startsWith('reservoir');
+    }
+
+    function isEspAudioNode(role, nodeId = '') {
+      if (isReservoirNode(role, nodeId)) return false;
+      const idStr = String(nodeId || '').toLowerCase();
+      const roleStr = String(role || '').toLowerCase();
+      if (idStr.startsWith('synapspi_') || idStr.includes('europi') || roleStr.includes('pi')) return false;
+      if (idStr.startsWith('synapsesp_') || idStr.includes('esp')) return true;
+      return roleStr.includes('synth') || roleStr.includes('audio');
+    }
+
+        function onAddRoleChange() {
+      const role = document.getElementById('addRole').value;
+      const wrap = document.getElementById('addEngineWrap');
+      if (wrap) {
+        wrap.style.display = isEspAudioNode(role) ? 'inline-flex' : 'none';
+  }
+  }
+
+    onAddRoleChange();
+
+    const MIXER_STORAGE_KEY = 'synapsSIM_mixer_v1';
+    const savedMixerState = (() => {
+      try { return JSON.parse(localStorage.getItem(MIXER_STORAGE_KEY) || '{}'); } catch (_) { return {}; }
+    })();
+
+
+        function persistMixerState() {
+      try {
+        const channels = {};
+        for (const [nid, entry] of Object.entries(nodeAudioMap)) {
+          channels[nid] = { level: entry.level ?? 0.7, mute: !!entry.mute };
+        }
+        localStorage.setItem(MIXER_STORAGE_KEY, JSON.stringify({
+          vol: document.getElementById('audioVol')?.value,
+          baseHz: document.getElementById('audioBaseHz')?.value,
+          cvMod: document.getElementById('audioCvMod')?.value,
+          channels
+        }));
+      } catch (_) {}
+    }
+
+
+        function restoreMixerControls() {
+      if (savedMixerState.vol !== undefined && document.getElementById('audioVol')) {
+        document.getElementById('audioVol').value = savedMixerState.vol;
+      }
+      if (savedMixerState.baseHz !== undefined && document.getElementById('audioBaseHz')) {
+        document.getElementById('audioBaseHz').value = savedMixerState.baseHz;
+      }
+      if (savedMixerState.cvMod !== undefined && document.getElementById('audioCvMod')) {
+        document.getElementById('audioCvMod').value = savedMixerState.cvMod;
+  }
+    restoreMixerControls();
+refreshSnaps();
+
+    const COLLAPSED_CARDS_KEY = 'synapsSIM_collapsed_cards_v1';
+    const collapsedCards = new Set((() => {
+      try { return JSON.parse(localStorage.getItem(COLLAPSED_CARDS_KEY) || '[]'); } catch (_) { return []; }
+    })());
+
+    function saveCollapsedCards() {
+      try { localStorage.setItem(COLLAPSED_CARDS_KEY, JSON.stringify([...collapsedCards])); } catch (_) {}
+    }
+
+    function setCardCollapsed(cardEl, idx, collapse) {
+      if (!cardEl) return;
+      const bodyEl = cardEl.querySelector('.card-collapse-body');
+      const btnEl = cardEl.querySelector('.card-collapse-btn');
+      if (collapse) {
+        collapsedCards.add(idx);
+        if (bodyEl) bodyEl.style.display = 'none';
+        if (btnEl) btnEl.textContent = '▸ Aufklappen';
+      } else {
+        collapsedCards.delete(idx);
+        if (bodyEl) bodyEl.style.display = '';
+        if (btnEl) btnEl.textContent = '▾ Einklappen';
+      }
+      saveCollapsedCards();
+    }
+
+    function initCollapsibleCards() {
+      const cards = document.querySelectorAll('.card');
+      cards.forEach((card, idx) => {
+        const head = card.querySelector('.card-head');
+        if (!head || head.querySelector('.card-collapse-btn')) return;
+
+        let body = card.querySelector('.card-collapse-body');
+        if (!body) {
+          body = document.createElement('div');
+          body.className = 'card-collapse-body';
+          const children = [...card.children].filter(ch => ch !== head);
+          for (const ch of children) body.appendChild(ch);
+          card.appendChild(body);
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'secondary card-collapse-btn';
+        btn.style.cssText = 'padding:2px 7px; font-size:0.74rem; margin-left:auto;';
+        const isCol = collapsedCards.has(idx);
+        btn.textContent = isCol ? '▸ Aufklappen' : '▾ Einklappen';
+        if (isCol) body.style.display = 'none';
+
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const currentlyHidden = body.style.display === 'none';
+          setCardCollapsed(card, idx, !currentlyHidden);
+        });
+
+        head.style.display = 'flex';
+        head.style.alignItems = 'center';
+        head.style.gap = '8px';
+        head.appendChild(btn);
+      });
+    }
+
+    async function autoEnableMixer() {
+      try {
+        initAudio();
+        if (audioCtx && audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        if (latestStatus && latestStatus.nodes) {
+          for (const [nid, n] of Object.entries(latestStatus.nodes)) {
+            if (typeof isEspAudioNode === 'function' && !isEspAudioNode(n.role, nid)) continue;
+            await ensureNodeAudio(nid, n.engine || 'water_esp');
+          }
+        }
+        const vol = parseFloat(document.getElementById('audioVol')?.value) || 0.18;
+        if (masterGain && audioCtx) {
+          masterGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.03);
+        }
+        const tBtn = document.getElementById('audioToggleBtn');
+        if (tBtn) tBtn.textContent = 'Mixer aus';
+        if (typeof updateMixerStatusText === 'function') updateMixerStatusText();
+      } catch (_) {}
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      initCollapsibleCards();
+      autoEnableMixer();
+      const unlockOnce = () => {
+        autoEnableMixer();
+        window.removeEventListener('pointerdown', unlockOnce);
+        window.removeEventListener('keydown', unlockOnce);
+      };
+      window.addEventListener('pointerdown', unlockOnce, { passive: true });
+      window.addEventListener('keydown', unlockOnce, { passive: true });
+    });
+
+
+
+
+    window.piModulesCache = window.piModulesCache || [
+      { id: 'bio_lfo_bank', label: 'Bio Lfo Bank' },
+      { id: 'euclid_bio_gate', label: 'Euclid Bio Gate' },
+      { id: 'markov_drift_cv', label: 'Markov Drift Cv' }
+    ];
+
+    }
+
+        function renderSparkline(hist = []) {
+      if (!Array.isArray(hist) || hist.length < 2) {
+        return '<span style="color:var(--muted); font-size:0.78rem;">sammelt Verlauf...</span>';
+      }
+      const w = 150, h = 28;
+      const pts = hist.map((v, i) => {
+        const x = (i / (hist.length - 1)) * w;
+        const norm = Math.max(-1.2, Math.min(1.2, Number(v) || 0));
+        const y = ((1.2 - norm) / 2.4) * (h - 4) + 2;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      return `<svg width="${w}" height="${h}" style="background:#0d131a; border:1px solid #222f40; border-radius:4px;">
+        <line x1="0" y1="${h/2}" x2="${w}" y2="${h/2}" stroke="#273445" stroke-dasharray="2,2"/>
+        <polyline fill="none" stroke="#38bdf8" stroke-width="1.6" points="${pts}"/>
+      </svg>`;
+    }
+
+
+        async function addModulator() {
+      const kind = document.getElementById('modKind').value;
+      const target_type = document.getElementById('modTargetType').value;
+      const target_ref = document.getElementById('modTargetRef').value.trim() || 'all';
+      const rate_hz = parseFloat(document.getElementById('modRate').value) || 0.25;
+      const depth = parseFloat(document.getElementById('modDepth').value) || 0.35;
+      const res = await fetch('/api/modulators/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, target_type, target_ref, rate_hz, depth })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.status) renderModulators(data.status.modulators || []);
+        if (typeof refresh === 'function') refresh();
+  }
+    }
+
+        async function toggleModulator(mid) {
+      const res = await fetch(`/api/modulators/${encodeURIComponent(mid)}/toggle`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.status) renderModulators(data.status.modulators || []);
+        if (typeof refresh === 'function') refresh();
+  }
+    }
+
+        async function removeModulator(mid) {
+      const res = await fetch(`/api/modulators/${encodeURIComponent(mid)}`, { method: 'DELETE' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.status) renderModulators(data.status.modulators || []);
+        if (typeof refresh === 'function') refresh();
+  }
+    }
+
+        async function updateModulator(mid, patch) {
+      const res = await fetch(`/api/modulators/${encodeURIComponent(mid)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.status && typeof window.renderModulators === 'function') {
+          window.renderModulators(data.status.modulators || [], data.status);
+        }
+        if (typeof refresh === 'function') refresh();
+      }
+    }
+    window.updateModulator = updateModulator;
+
+    
+    function renderSignalFlowBar(mods = [], statusObj = null) {
+      const bar = document.getElementById('signalFlowBar');
+      if (!bar) return;
+      const st = statusObj || latestStatus || {};
+      const cables = Array.isArray(st.cables) ? st.cables : [];
+      const activeCables = cables.filter(c => c && c.enabled !== false).length;
+
+      if (!Array.isArray(mods) || !mods.length) {
+        bar.innerHTML = `
+          <div class="flow-title">SIGNALFLUSS (MODULATOR → ZIEL → WIRKUNG)</div>
+          <div style="color:var(--muted); font-size:0.78rem;">Keine Modulatoren angelegt · Aktive Kabel: <strong>${activeCables} / ${cables.length}</strong></div>
+        `;
+        return;
+      }
+
+      const rows = mods.map(m => {
+        const isOn = m && m.enabled !== false;
+        const valNum = Number(m && m.current_value);
+        const valTxt = Number.isFinite(valNum) ? (valNum >= 0 ? `+${valNum.toFixed(3)}` : valNum.toFixed(3)) : '0.000';
+        const tType = String((m && m.target_type) || 'cable_gain');
+        const tRef = String((m && m.target_ref) ?? 'all');
+
+        let effectTxt = '';
+        if (tType === 'cable_gain' || tType === 'cable_delay') {
+          if (tRef === 'all' || tRef === '') {
+            effectTxt = `alle Kabel (${activeCables}/${cables.length} aktiv)`;
+          } else {
+            const idx = Number(tRef);
+            const c = Number.isInteger(idx) && idx >= 0 && idx < cables.length ? cables[idx] : null;
+            if (c) {
+              const cOn = c.enabled !== false;
+              effectTxt = `Kabel #${idx} (${c.src_node}:${c.src_port} → ${c.dst_node}:${c.dst_port}, ${cOn ? 'AN' : 'AUS'})`;
+            } else {
+              effectTxt = `Kabel-Ref "${tRef}"`;
+            }
+          }
+        } else {
+          effectTxt = `Knoten/Param "${tRef}"`;
+        }
+
+        return `
+          <div class="flow-row ${isOn ? '' : 'is-off'}">
+            <span class="flow-badge ${isOn ? 'on' : 'off'}">${isOn ? 'AN' : 'AUS'}</span>
+            <strong>${m.id}</strong>
+            <span style="color:var(--muted);">(${m.kind} · ${valTxt})</span>
+            <span class="flow-arrow">──▶</span>
+            <span><code>${tType}:${tRef}</code></span>
+            <span class="flow-arrow">──▶</span>
+            <span style="color:var(--accent-2, #86efac);">${effectTxt}</span>
+          </div>
+        `;
+      }).join('');
+
+      bar.innerHTML = `
+        <div class="flow-title">SIGNALFLUSS (MODULATOR → ZIEL → WIRKUNG) · AKTIVE KABEL: ${activeCables} / ${cables.length}</div>
+        <div class="flow-list">${rows}</div>
+      `;
+    }
+    window.renderSignalFlowBar = renderSignalFlowBar;
+
+    function renderModulators(mods = [], statusObj = null) {
+      if (typeof renderModulationOverview === 'function') {
+        renderModulationOverview(mods, statusObj);
+      }
+      if (typeof renderSignalFlowBar === 'function') {
+        renderSignalFlowBar(mods, statusObj);
+      }
+      const badge = document.getElementById('modulatorsCountBadge');
+      if (badge) {
+        const activeCount = mods.filter(m => m && m.enabled !== false).length;
+        badge.textContent = `${activeCount} / ${mods.length} aktiv`;
+      }
+      const box = document.getElementById('modulatorsList');
+      if (!box) return;
+      if (!mods.length) {
+        box.innerHTML = '<div style="color:var(--muted); font-size:0.85rem;">Keine Modulatoren aktiv.</div>';
+        return;
+      }
+      box.innerHTML = mods.map(m => {
+        const safeId = String(m.id || '').replace(/'/g, "\'");
+        const curVal = Number.isFinite(Number(m.current_value)) ? Number(m.current_value).toFixed(4) : (m.current_value ?? '0.0000');
+        return `
+        <div class="card" style="opacity:${m.enabled === false ? '0.62' : '1'};">
+          <div class="node-top">
+            <div>
+              <strong>${m.id}</strong>
+              <span class="node-role">(${m.kind} -> ${m.target_type}:${m.target_ref})</span>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="${m.enabled === false ? '' : 'secondary'}" onclick="window.toggleModulator('${safeId}')">${m.enabled === false ? 'Einschalten' : 'Ausschalten'}</button>
+              <button type="button" class="danger" onclick="window.removeModulator('${safeId}')">X</button>
+            </div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:8px;">
+            <div style="font-size:0.8rem; color:var(--muted);">
+              Rate: <strong>${m.rate_hz} Hz</strong> · Tiefe: <strong>${m.depth}</strong><br/>
+              Wert: <strong style="color:var(--accent-2);">${curVal}</strong>
+            </div>
+            ${typeof renderSparkline === 'function' ? renderSparkline(m.history) : ''}
+          </div>
+          <div class="mod-edit-grid">
+            <label>Verlauf
+              <select onchange="window.updateModulator('${safeId}', { kind: this.value })">
+                <option value="bio_pulse" ${m.kind === 'bio_pulse' ? 'selected' : ''}>Bio Pulse</option>
+                <option value="sine_lfo" ${m.kind === 'sine_lfo' ? 'selected' : ''}>Sine LFO</option>
+                <option value="random_walk" ${m.kind === 'random_walk' ? 'selected' : ''}>Random Walk</option>
+              </select>
+            </label>
+            <label>Ziel-Typ
+              <select onchange="window.updateModulator('${safeId}', { target_type: this.value })">
+                <option value="cable_gain" ${m.target_type === 'cable_gain' ? 'selected' : ''}>Kabel Gain</option>
+                <option value="cable_delay" ${m.target_type === 'cable_delay' ? 'selected' : ''}>Kabel Delay</option>
+                <option value="node_param" ${m.target_type === 'node_param' ? 'selected' : ''}>Knoten-Param</option>
+              </select>
+            </label>
+            <label>Rate (Hz)
+              <input type="number" step="0.05" min="0.01" max="50" value="${m.rate_hz}" onchange="window.updateModulator('${safeId}', { rate_hz: parseFloat(this.value) })" />
+            </label>
+            <label>Tiefe
+              <input type="number" step="0.05" min="-5" max="5" value="${m.depth}" onchange="window.updateModulator('${safeId}', { depth: parseFloat(this.value) })" />
+            </label>
+            <label style="grid-column: span 2;">Ziel-Ref (Idx / all)
+              <input type="text" value="${m.target_ref ?? 'all'}" onchange="window.updateModulator('${safeId}', { target_ref: this.value.trim() || 'all' })" />
+            </label>
+          </div>
+        </div>
+      `;
+      }).join('');
+      window.renderModulators = renderModulators;
+    }
+(async () => {
+      const mEl = document.getElementById('meta');
+      try {
+        if (mEl) mEl.textContent = 'Lade Engines...';
+        if (typeof populateEngines === 'function') await populateEngines();
+        if (mEl) mEl.textContent = 'Lade /api/status...';
+
+    const COLLAPSED_CARDS_KEY = 'synapsSIM_collapsed_cards_v1';
+    const collapsedCards = new Set((() => {
+      try { return JSON.parse(localStorage.getItem(COLLAPSED_CARDS_KEY) || '[]'); } catch (_) { return []; }
+    })());
+
+    function saveCollapsedCards() {
+      try { localStorage.setItem(COLLAPSED_CARDS_KEY, JSON.stringify([...collapsedCards])); } catch (_) {}
+    }
+
+    function getCardKey(cardEl, fallbackIdx) {
+      const h = cardEl.querySelector('.card-head h2, .card-head strong');
+      const txt = h ? h.textContent.trim() : '';
+      return txt || `card_${fallbackIdx}`;
+    }
+
+    function setCardCollapsed(cardEl, key, collapse) {
+      if (!cardEl) return;
+      const bodyEl = cardEl.querySelector('.card-collapse-body');
+      const btnEl = cardEl.querySelector('.card-collapse-btn');
+      if (collapse) {
+        collapsedCards.add(key);
+        if (bodyEl) bodyEl.style.display = 'none';
+        if (btnEl) btnEl.textContent = '▸ Aufklappen';
+      } else {
+        collapsedCards.delete(key);
+        if (bodyEl) bodyEl.style.display = '';
+        if (btnEl) btnEl.textContent = '▾ Einklappen';
+      }
+      saveCollapsedCards();
+    }
+
+    function initCollapsibleCards() {
+      const cards = document.querySelectorAll('.card');
+      cards.forEach((card, idx) => {
+        const head = card.querySelector('.card-head');
+        if (!head) return;
+
+        let body = card.querySelector('.card-collapse-body');
+        if (!body) {
+          body = document.createElement('div');
+          body.className = 'card-collapse-body';
+          const children = [...card.children].filter(ch => ch !== head);
+          for (const ch of children) body.appendChild(ch);
+          card.appendChild(body);
+        }
+
+        const key = getCardKey(card, idx);
+        let btn = head.querySelector('.card-collapse-btn');
+        if (!btn) {
+          btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'secondary card-collapse-btn';
+          btn.style.cssText = 'padding:2px 7px; font-size:0.74rem; margin-left:auto;';
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const currentlyHidden = body.style.display === 'none';
+            setCardCollapsed(card, key, !currentlyHidden);
+          });
+          head.style.display = 'flex';
+          head.style.alignItems = 'center';
+          head.style.gap = '8px';
+          head.appendChild(btn);
+        }
+
+        const isCol = collapsedCards.has(key);
+        btn.textContent = isCol ? '▸ Aufklappen' : '▾ Einklappen';
+        body.style.display = isCol ? 'none' : '';
+      });
+    }
+
+    const UNIFIED_COLLAPSE_KEY = 'synapsSIM_unified_collapse_v2';
+    const unifiedState = (() => {
+      try { return JSON.parse(localStorage.getItem(UNIFIED_COLLAPSE_KEY) || '{}'); } catch (_) { return {}; }
+    })();
+
+    function saveUnifiedState() {
+      try { localStorage.setItem(UNIFIED_COLLAPSE_KEY, JSON.stringify(unifiedState)); } catch (_) {}
+    }
+
+    function purgeCollapseButtons(rootEl) {
+      if (!rootEl) return;
+      rootEl.querySelectorAll('button').forEach(btn => {
+        const t = (btn.textContent || '').trim();
+        if (
+          /^(▸|▾)?\s*(ein|aus|auf)klappen$/i.test(t) ||
+          btn.classList.contains('card-collapse-btn') ||
+          btn.classList.contains('synaps-collapse-btn') ||
+          btn.classList.contains('unified-collapse-btn')
+        ) {
+          btn.remove();
+        }
+      });
+    }
+
+    function applySingleToggle(headEl, bodyEl, id) {
+      if (!headEl || !bodyEl) return;
+      purgeCollapseButtons(headEl);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary unified-collapse-btn';
+      btn.style.cssText = 'padding:2px 8px; font-size:0.72rem; margin-left:auto; flex-shrink:0;';
+
+      const setCol = (col) => {
+        unifiedState[id] = col;
+        saveUnifiedState();
+        bodyEl.style.display = col ? 'none' : '';
+        btn.textContent = col ? '▸ Ausklappen' : '▾ Einklappen';
+      };
+
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        setCol(bodyEl.style.display !== 'none');
+      });
+
+      headEl.style.display = 'flex';
+      headEl.style.alignItems = 'center';
+      headEl.style.gap = '8px';
+      headEl.appendChild(btn);
+
+      setCol(Boolean(unifiedState[id]));
+    }
+
+    function syncAllCategories() {
+      // Zuerst alle alten Collapse-Buttons im gesamten Dokument entfernen
+      purgeCollapseButtons(document.body);
+
+      // #nodes in eine eigene NODES-Hauptkategorie packen
+      const nodesEl = document.getElementById('nodes');
+      if (nodesEl && !nodesEl.closest('#cat_nodes')) {
+        const wrapper = document.createElement('div');
+        wrapper.id = 'cat_nodes';
+        wrapper.className = 'card';
+        wrapper.style.marginBottom = '16px';
+
+        const head = document.createElement('div');
+        head.className = 'card-head';
+        const h2 = document.createElement('h2');
+        h2.textContent = 'NODES';
+        const cnt = document.createElement('span');
+        cnt.id = 'catNodesCount';
+        cnt.style.cssText = 'font-size:0.82rem; color:var(--muted); font-family:monospace;';
+        cnt.textContent = `${nodesEl.querySelectorAll(':scope > .card').length} Knoten`;
+        head.appendChild(h2);
+        head.appendChild(cnt);
+
+        nodesEl.parentNode.insertBefore(wrapper, nodesEl);
+        wrapper.appendChild(head);
+        wrapper.appendChild(nodesEl);
+      }
+      const cntEl = document.getElementById('catNodesCount');
+      if (cntEl && nodesEl) {
+        cntEl.textContent = `${nodesEl.querySelectorAll(':scope > .card').length} Knoten`;
+      }
+
+      // Nur echte Haupt-Kategorien (.card außerhalb #nodes)
+      document.querySelectorAll('.card').forEach((card, idx) => {
+        if (card.closest('#nodes')) return;
+        const head = card.querySelector(':scope > .card-head');
+        if (!head) return;
+
+        let body = card.querySelector(':scope > .unified-body');
+        if (!body) {
+          body = document.createElement('div');
+          body.className = 'unified-body';
+          const kids = [...card.children].filter(ch => ch !== head);
+          for (const k of kids) body.appendChild(k);
+          card.appendChild(body);
+        }
+
+        const titleEl = head.querySelector('h2, h3, strong');
+        const id = 'card_' + (titleEl ? titleEl.textContent.trim() : idx);
+        applySingleToggle(head, body, id);
+      });
+
+      // Nur den äußersten Modulatoren-Container einmalig mit 1 Button rechts versehen
+      const modList = document.getElementById('modulatorsList');
+      if (modList) {
+        let outerMod = modList.parentElement;
+        let lastMatch = null;
+        while (outerMod && outerMod !== document.body && !outerMod.classList.contains('card')) {
+          if (outerMod.querySelector('#activeModulationsOverview') && outerMod.querySelector('#modulatorsList')) {
+            lastMatch = outerMod;
+          }
+          outerMod = outerMod.parentElement;
+        }
+        if (lastMatch) {
+          const head = lastMatch.firstElementChild;
+          if (head) {
+            let body = lastMatch.querySelector(':scope > .unified-body');
+            if (!body) {
+              body = document.createElement('div');
+              body.className = 'unified-body';
+              const kids = [...lastMatch.children].filter(ch => ch !== head);
+              for (const k of kids) body.appendChild(k);
+              lastMatch.appendChild(body);
+            }
+            applySingleToggle(head, body, 'sec_modulatoren_main');
+          }
+        }
+      }
+    }
+
+    function initCollapsibleCards() {
+      syncAllCategories();
+    }
+    window.initCollapsibleCards = initCollapsibleCards;
+    window.syncAllCategories = syncAllCategories;
+
+
+    async function autoEnableMixer() {
+      try {
+        if (typeof initAudio === 'function') initAudio();
+        if (typeof audioCtx !== 'undefined' && audioCtx && audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        const nodesObj = (typeof latestStatus !== 'undefined' && latestStatus && latestStatus.nodes)
+          ? latestStatus.nodes
+          : (window.lastNodesCache || {});
+        if (nodesObj && typeof ensureNodeAudio === 'function') {
+          for (const [nid, n] of Object.entries(nodesObj)) {
+            if (typeof isEspAudioNode === 'function' && !isEspAudioNode(n.role, nid)) continue;
+            await ensureNodeAudio(nid, n.engine || 'water_esp');
+          }
+        }
+        const vol = parseFloat(document.getElementById('audioVol')?.value) || 0.18;
+        if (typeof masterGain !== 'undefined' && masterGain && typeof audioCtx !== 'undefined' && audioCtx) {
+          masterGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.03);
+        }
+        const tBtn = document.getElementById('audioToggleBtn');
+        if (tBtn) tBtn.textContent = 'Mixer aus';
+        if (typeof updateMixerStatusText === 'function') updateMixerStatusText();
+      } catch (_) {}
+    }
+    window.autoEnableMixer = autoEnableMixer;
+
+        if (typeof refresh === 'function') await refresh();
+        initCollapsibleCards();
+        await autoEnableMixer();
+        const unlockOnce = () => {
+          autoEnableMixer();
+          window.removeEventListener('pointerdown', unlockOnce);
+          window.removeEventListener('keydown', unlockOnce);
+        };
+        window.addEventListener('pointerdown', unlockOnce, { passive: true });
+        window.addEventListener('keydown', unlockOnce, { passive: true });
+      } catch (err) {
+        console.error('Boot error:', err);
+        if (mEl) mEl.textContent = 'Boot error: ' + (err && err.message ? err.message : err);
+      }
+      setInterval(() => {
+        if (typeof refresh === 'function') {
+          Promise.resolve(refresh()).catch(err => {
+            console.error('Poll error:', err);
+            const el = document.getElementById('meta');
+            if (el) el.textContent = 'Poll error: ' + (err && err.message ? err.message : err);
+          });
+        }
+      }, 500);
+
+    })();</script>
+</body>
+</html>
