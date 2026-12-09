@@ -1,181 +1,260 @@
-import { createCvShaper } from './cv_util.js';
-// Portiert & optimiert aus synapsESP (engine_koch_kante.cpp) für synapsSIM
-export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
-  const shapeCv = createCvShaper({ slewSec: 0.30, depth: 0.45, maxLfoHz: 2.0 });
-  const noiseBuf = makeNoiseBuffer(audioCtx);
-  const hasStereo = typeof audioCtx.createStereoPanner === 'function';
+import { createCvShaper, createParamSmoother } from './cv_util.js';
 
-  const oscA = audioCtx.createOscillator();
-  const oscB = audioCtx.createOscillator();
-  const modOsc = audioCtx.createOscillator();
-  const modGain = audioCtx.createGain();
+// Grobe Portierung von koch_kante.cpp ins 3D-Raum- & Atmosphären-Setup:
+// Stufenweise Koch-Faltung, organische Drift, Zufalls-Variationen & 3D-Ortung (ITD/ILD/Space).
+const TWO_PI = Math.PI * 2;
+const PARAM_KEYS = ['baseHz', 'stages', 'edgeAmt', 'driftRt', 'space', 'stereoW', 'level'];
 
-  oscA.type = 'triangle';
-  oscB.type = 'sawtooth';
-  modOsc.type = 'sine';
+function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : (v > hi ? hi : v);
+}
 
-  oscA.frequency.value = 110;
-  oscB.frequency.value = 165;
-  modOsc.frequency.value = 3.0;
-  modGain.gain.value = 20;
+function wrapTwoPi(a) {
+  if (!Number.isFinite(a)) return 0;
+  let x = a % TWO_PI;
+  if (x < 0) x += TWO_PI;
+  return x;
+}
 
-  const noiseSrc = audioCtx.createBufferSource();
-  noiseSrc.buffer = noiseBuf;
-  noiseSrc.loop = true;
+function rand01() {
+  return Math.random();
+}
 
-  const filterA = audioCtx.createBiquadFilter();
-  filterA.type = 'lowpass';
-  filterA.frequency.value = 740;
-  filterA.Q.value = 2.8;
+function randSigned() {
+  return Math.random() * 2.0 - 1.0;
+}
 
-  const filterNoise = audioCtx.createBiquadFilter();
-  filterNoise.type = 'bandpass';
-  filterNoise.frequency.value = 950;
-  filterNoise.Q.value = 1.5;
+function randRange(lo, hi) {
+  return lo + Math.random() * (hi - lo);
+}
 
-  const toneGain = audioCtx.createGain();
-  toneGain.gain.value = 0.24;
+function softClip(x, lim = 0.75) {
+  if (!Number.isFinite(x)) return 0;
+  const a = Math.abs(x);
+  const k = lim * 0.72;
+  if (a <= k) return x;
+  const sign = x >= 0 ? 1 : -1;
+  const over = a - k;
+  const span = lim - k;
+  return sign * (k + span * (over / (over + span)));
+}
 
-  const noiseGain = audioCtx.createGain();
-  noiseGain.gain.value = 0.18;
+function kochFold(x, stages, amt) {
+  let y = clamp(x, -1.0, 1.0);
+  const sCount = Math.max(1, Math.min(4, Math.round(stages)));
+  const gain = 1.0 + amt * 1.45;
+  for (let s = 0; s < sCount; s++) {
+    y *= gain * (1.0 + 0.12 * s);
+    while (y > 1.0 || y < -1.0) {
+      if (y > 1.0) y = 2.0 - y;
+      if (y < -1.0) y = -2.0 - y;
+    }
+    y = y * (1.0 - 0.15 * amt) + Math.sin(y * Math.PI * 0.5) * (0.15 * amt);
+  }
+  return clamp(y, -1.0, 1.0);
+}
 
-  const panNode = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (panNode) panNode.pan.value = 0.0;
+function findParamValue(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) {
+    if (k in params && params[k] !== undefined && params[k] !== null) return params[k];
+  }
+  const lower = {};
+  for (const [k, v] of Object.entries(params)) {
+    lower[String(k).toLowerCase()] = v;
+  }
+  for (const k of keys) {
+    const lk = String(k).toLowerCase();
+    if (lk in lower && lower[lk] !== undefined && lower[lk] !== null) return lower[lk];
+  }
+  return undefined;
+}
 
-  const delayL = audioCtx.createDelay(1.0);
-  const delayR = audioCtx.createDelay(1.0);
-  delayL.delayTime.value = 0.15;
-  delayR.delayTime.value = 0.22;
+function numParam(params, keys, min, max, fallback) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clamp(n, min, max) : fallback;
+}
 
-  const fbL = audioCtx.createGain();
-  const fbR = audioCtx.createGain();
-  fbL.gain.value = 0.36;
-  fbR.gain.value = 0.36;
+function normParam(params, keys, fallbackNorm) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallbackNorm;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallbackNorm;
+  const s = n >= 0 && n <= 1 ? n : n / 100;
+  return clamp(s, 0, 1);
+}
 
-  const wetGain = audioCtx.createGain();
-  wetGain.gain.value = 0.28;
+export function createEngine({ audioCtx, out }) {
+  const sr = audioCtx.sampleRate || 48000;
+  const invSr = 1.0 / sr;
+  const shapeCv = createCvShaper({ slewSec: 0.03, depth: 0.30, maxLfoHz: 1.5 });
 
-  const masterGain = audioCtx.createGain();
-  masterGain.gain.value = 0.72;
+  const smoother = createParamSmoother(
+    {
+      baseHz: 130,
+      stages: 3,
+      edgeAmt: 0.56,
+      driftRt: 0.35,
+      space: 0.62,
+      stereoW: 0.78,
+      level: 0.72,
+    },
+    0.012
+  );
 
-  modOsc.connect(modGain);
-  modGain.connect(oscA.frequency);
-  modGain.connect(oscB.frequency);
+  const bufSize = 1024;
+  const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
 
-  oscA.connect(filterA);
-  oscB.connect(filterA);
-  filterA.connect(toneGain);
+  const echoLen = Math.max(24576, Math.floor(sr * 1.5));
+  const echoL = new Float32Array(echoLen);
+  const echoR = new Float32Array(echoLen);
+  let echoIdx = 0;
 
-  noiseSrc.connect(filterNoise);
-  filterNoise.connect(noiseGain);
+  let phase = randRange(0, TWO_PI);
+  let lfoPhase = randRange(0, TWO_PI);
+  let slowPhase = randRange(0, TWO_PI);
+  let foldEnv = 0.0;
+  let edgeAz = randSigned() * 0.8;
+  let edgeEl = randSigned() * 0.75;
 
-  const mixNode = audioCtx.createGain();
-  toneGain.connect(mixNode);
-  noiseGain.connect(mixNode);
+  let lpL = 0.0;
+  let lpR = 0.0;
 
-  if (panNode) {
-    mixNode.connect(panNode);
-    panNode.connect(masterGain);
-  } else {
-    mixNode.connect(masterGain);
+  function triggerFoldPulse(strength = 1.0) {
+    foldEnv = clamp(Math.max(foldEnv * 0.35, strength * randRange(0.7, 1.2)), 0.2, 1.0);
+    edgeAz = randRange(-0.95, 0.95);
+    edgeEl = randRange(-0.85, 0.85);
   }
 
-  mixNode.connect(delayL);
-  mixNode.connect(delayR);
-  delayL.connect(fbL);
-  delayR.connect(fbR);
-  fbL.connect(delayR);
-  fbR.connect(delayL);
-  delayL.connect(wetGain);
-  delayR.connect(wetGain);
-  wetGain.connect(masterGain);
-  masterGain.connect(out);
+  triggerFoldPulse(0.75);
 
-  const t0 = audioCtx.currentTime;
-  oscA.start(t0);
-  oscB.start(t0);
-  modOsc.start(t0);
-  noiseSrc.start(t0, 0.37);
+  proc.onaudioprocess = (ev) => {
+    const outL = ev.outputBuffer.getChannelData(0);
+    const outR = ev.outputBuffer.getChannelData(1);
+    const frames = outL.length;
+    const blockSec = frames * invSr;
 
-  let stepCounter = 0;
+    for (const k of PARAM_KEYS) {
+      smoother.stepSample(k, blockSec, 0.012);
+    }
 
-  function fireTransient(ctx, baseFreq, cv1, cv2, boost = 1.0) {
-    const t = ctx.currentTime;
-    const pulseOsc = ctx.createOscillator();
-    const pulseEnv = ctx.createGain();
-    const ratios = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
-    const ratio = ratios[stepCounter % ratios.length];
-    stepCounter += 1;
+    const baseHz = clamp(smoother.get('baseHz'), 65.0, 440.0);
+    const stages = Math.max(1, Math.min(4, Math.round(smoother.get('stages'))));
+    const edgeNorm = clamp(smoother.get('edgeAmt'), 0.0, 1.0);
+    const driftNorm = clamp(smoother.get('driftRt'), 0.0, 1.0);
+    const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
+    const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
+    const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
 
-    const hz = Math.max(45, Math.min(3600, baseFreq * ratio * (1.0 + 0.3 * (cv2 || 0))));
-    pulseOsc.type = 'triangle';
-    pulseOsc.frequency.setValueAtTime(hz, t);
-    
+    slowPhase = wrapTwoPi(slowPhase + TWO_PI * (0.012 + 0.05 * driftNorm + randSigned() * 0.005) * blockSec);
+    lfoPhase = wrapTwoPi(lfoPhase + TWO_PI * (0.05 + driftNorm * 0.45) * blockSec);
 
-    const dur = 0.20;
-    const peak = Math.min(0.32, (0.11 + Math.abs(cv1 || 0) * 0.15) * boost);
-    pulseEnv.gain.setValueAtTime(0.0001, t);
-    pulseEnv.gain.linearRampToValueAtTime(peak, t + 0.008);
-    pulseEnv.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const slowDrift = Math.sin(slowPhase);
+    const lfoWave = 0.5 + 0.5 * Math.sin(lfoPhase);
 
-    pulseOsc.connect(pulseEnv);
-    pulseEnv.connect(masterGain);
-    pulseOsc.start(t);
-    pulseOsc.stop(t + dur + 0.02);
-  }
+    const incL = TWO_PI * baseHz * (1.0 + Math.sin(lfoPhase) * 0.014 * driftNorm + 0.008 * slowDrift) * invSr;
+    const incR = TWO_PI * baseHz * (1.004 - Math.sin(lfoPhase) * 0.014 * driftNorm - 0.008 * slowDrift) * invSr;
+    const foldDecay = Math.exp(-blockSec / (0.14 + 0.16 * (0.5 + 0.5 * slowDrift)));
+    const lpAlpha = clamp(TWO_PI * (1200.0 + 2400.0 * edgeNorm + 600.0 * foldEnv) * invSr, 0.02, 0.80);
+
+    const tapL = Math.floor(clamp(sr * (0.055 + 0.16 * spaceNorm), 24, echoLen - 32));
+    const tapR = Math.floor(clamp(sr * (0.088 + 0.22 * spaceNorm), 24, echoLen - 32));
+    const fb = clamp(0.18 + 0.36 * spaceNorm, 0.0, 0.54);
+    const wet = clamp(0.14 + 0.40 * spaceNorm, 0.0, 0.54);
+    const dry = 1.0 - 0.25 * wet;
+    const spread = 0.2 + 0.45 * stereoNorm;
+    const outGain = Math.pow(levelNorm, 0.72) * 0.75;
+
+    const az = clamp(edgeAz * (0.2 + stereoNorm * 0.95), -1.0, 1.0);
+    const pan = clamp(0.5 + 0.45 * az, 0.03, 0.97);
+    const elev = 1.0 + edgeEl * 0.14 * stereoNorm;
+    const itd = Math.round(az * sr * 0.00075);
+
+    let pR = wrapTwoPi(phase + 0.5);
+
+    for (let i = 0; i < frames; i++) {
+      phase = wrapTwoPi(phase + incL);
+      pR = wrapTwoPi(pR + incR);
+      foldEnv *= foldDecay;
+
+      if (rand01() < (0.0001 + 0.0012 * driftNorm)) {
+        edgeAz = randRange(-0.95, 0.95);
+        edgeEl = randRange(-0.8, 0.8);
+      }
+
+      const amt = clamp(edgeNorm * (0.55 + 0.45 * foldEnv) + randSigned() * 0.015 * driftNorm, 0.0, 1.0);
+      const wL = kochFold(Math.sin(phase), stages, amt) * 0.30;
+      const wR = kochFold(Math.sin(pR), stages, amt) * 0.30;
+
+      const idxL = (echoIdx - Math.max(0, itd) + echoLen) % echoLen;
+      const idxR = (echoIdx - Math.max(0, -itd) + echoLen) % echoLen;
+      const dItdL = (echoL[idxL] || 0.0) * 0.14;
+      const dItdR = (echoR[idxR] || 0.0) * 0.14;
+
+      const rawL = (wL + dItdL) * (0.55 + 0.45 * Math.cos(pan * Math.PI * 0.5) * elev);
+      const rawR = (wR + dItdR) * (0.55 + 0.45 * Math.sin(pan * Math.PI * 0.5) * (2.0 - elev));
+
+      const sL = rawL * (0.5 + spread * 0.5) + rawR * (0.5 - spread * 0.5);
+      const sR = rawR * (0.5 + spread * 0.5) + rawL * (0.5 - spread * 0.5);
+
+      const eIdxL = (echoIdx - tapL + echoLen) % echoLen;
+      const eIdxR = (echoIdx - tapR + echoLen) % echoLen;
+      const dL = echoL[eIdxL] || 0.0;
+      const dR = echoR[eIdxR] || 0.0;
+
+      echoL[echoIdx] = softClip(sL * 0.45 + dR * fb * 0.82 + dL * fb * 0.18, 0.66);
+      echoR[echoIdx] = softClip(sR * 0.45 + dL * fb * 0.82 + dR * fb * 0.18, 0.66);
+      echoIdx = (echoIdx + 1) % echoLen;
+
+      lpL += lpAlpha * (sL * dry + dL * wet - lpL);
+      lpR += lpAlpha * (sR * dry + dR * wet - lpR);
+
+      outL[i] = softClip(lpL * outGain, 0.75);
+      outR[i] = softClip(lpR * outGain, 0.75);
+    }
+
+    phase = wrapTwoPi(phase);
+  };
+
+  proc.connect(out);
 
   return {
-    update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5 }) {
-      const base = Math.max(42, Math.min(660, Number.isFinite(f0) ? f0 : 110));
-      const shapedCv = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
-
-      const c0 = shapedCv.c0, c1 = shapedCv.c1, c2 = shapedCv.c2, c3 = shapedCv.c3;
-
-      const n0 = shapedCv.n0, n1 = shapedCv.n1, n2 = shapedCv.n2, n3 = shapedCv.n3;
-
-      const mAmt = Math.max(0.20, Math.min(1.40, 0.4 + shapedCv.amt * 1.6));
-const pitchShift = Math.pow(2, (cv0 * 0.78 + (n1 - 0.5) * 0.48) * mAmt);
-      const hzA = Math.max(38, Math.min(1400, base * pitchShift));
-      const hzB = Math.max(38, Math.min(2200, hzA * (1.25 + cv1 * 0.24 * mAmt)));
-
-      oscA.frequency.setTargetAtTime(hzA, now, 0.05);
-      oscB.frequency.setTargetAtTime(hzB, now, 0.06);
-
-      modOsc.frequency.setTargetAtTime(0.4 + n2 * 14.0 * mAmt, now, 0.06);
-      modGain.gain.setTargetAtTime(hzA * (0.04 + n1 * 0.45 * mAmt), now, 0.06);
-
-      const cutHz = Math.max(220, Math.min(3800, hzA * (1.15 + n2 * 5.6 * mAmt)));
-      filterA.frequency.setTargetAtTime(cutHz, now, 0.06);
-      filterA.Q.setTargetAtTime(0.9 + n1 * 7.2, now, 0.07);
-
-      filterNoise.frequency.setTargetAtTime(220 + n3 * 3800, now, 0.07);
-      toneGain.gain.setTargetAtTime(0.11 + n0 * 0.26, now, 0.07);
-      noiseGain.gain.setTargetAtTime(0.06 + n2 * 0.34, now, 0.07);
-
-      if (panNode) {
-        panNode.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, cv3 * 0.85)), now, 0.08);
-      }
-
-      delayL.delayTime.setTargetAtTime(0.05 + n3 * 0.30, now, 0.10);
-      delayR.delayTime.setTargetAtTime(0.08 + n3 * 0.38, now, 0.10);
-      fbL.gain.setTargetAtTime(0.16 + n2 * 0.38, now, 0.10);
-      fbR.gain.setTargetAtTime(0.16 + n2 * 0.38, now, 0.10);
-      wetGain.gain.setTargetAtTime(0.12 + n3 * 0.38, now, 0.10);
-
-      if (Math.abs(cv1) > 0.56 || Math.abs(cv2) > 0.64) {
-        fireTransient(audioCtx, hzA, cv1, cv2, 0.8 + 0.4 * mAmt);
+    update({ now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
+      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt: clamp(modAmt * 0.25, 0, 0.3) });
+      smoother.setTargets({
+        baseHz: clamp(
+          numParam(params, ['BASE_HZ', 'base_hz', 'baseHz'], 65, 440, 130) *
+            Math.pow(2, clamp(cv0 * 0.18 * shaped.amt, -0.3, 0.3)),
+          65,
+          440
+        ),
+        stages: numParam(params, ['STAGES', 'stages'], 1, 4, 3),
+        edgeAmt: clamp(normParam(params, ['EDGE_AMT', 'edge_amt', 'edgeAmt'], 0.56) + 0.08 * (shaped.n1 - 0.5), 0, 1),
+        driftRt: clamp(normParam(params, ['DRIFT_RT', 'drift_rt', 'driftRt'], 0.35) + 0.08 * (shaped.n2 - 0.5), 0, 1),
+        space: normParam(params, ['SPACE', 'space'], 0.62),
+        stereoW: normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.78),
+        level: normParam(params, ['LEVEL', 'level'], 0.72),
+      });
+      if (Math.abs(cv1) > 0.82) {
+        triggerFoldPulse(randRange(0.7, 1.15));
       }
     },
-    onGate({ audioCtx: ctx, f0 = 110, cv1 = 0, cv2 = 0, modAmt = 0.6 }) {
-      fireTransient(ctx, f0, cv1, cv2, 1.0 + 0.4 * (modAmt || 0.5));
+    onAction(actionKey) {
+      if (actionKey === 'FOLD_TRG' || actionKey === 'FOLD') {
+        triggerFoldPulse(randRange(0.85, 1.25));
+      }
+    },
+    onGate() {
+      triggerFoldPulse(randRange(0.8, 1.15));
     },
     destroy() {
-      for (const s of [oscA, oscB, modOsc, noiseSrc]) {
-        try { s.stop(); s.disconnect(); } catch (_) {}
-      }
-      for (const n of [modGain, filterA, filterNoise, toneGain, noiseGain, panNode, delayL, delayR, fbL, fbR, wetGain, mixNode, masterGain]) {
-        if (n) { try { n.disconnect(); } catch (_) {} }
-      }
-    }
+      try {
+        proc.onaudioprocess = null;
+        proc.disconnect();
+      } catch (_) {}
+    },
   };
 }

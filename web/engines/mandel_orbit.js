@@ -1,9 +1,13 @@
-import { createCvShaper } from './cv_util.js';
+import { createCvShaper, createParamSmoother } from './cv_util.js';
 
+// Grobe Portierung von mandel_orbit.cpp ins 3D-Raum- & Atmosphären-Setup:
+// Komplexe Orbit-Trajektorien, Oberton-Schimmer, Escape-Funken & 3D-Ortung (ITD/ILD/Space).
 const TWO_PI = Math.PI * 2;
+const PARAM_KEYS = ['baseHz', 'orbitSpd', 'cSpace', 'fractHarm', 'space', 'stereoW', 'level'];
 
 function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : (v > hi ? hi : v);
 }
 
 function wrapTwoPi(a) {
@@ -13,446 +17,266 @@ function wrapTwoPi(a) {
   return x;
 }
 
-// MandelOrbit Engine – Mandelbrot/Julia-Orbit als organische, weiträumige Textur
-export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
-  const shapeCv = createCvShaper({ slewSec: 0.65, depth: 0.55, maxLfoHz: 0.85 });
-  const noiseBuf = makeNoiseBuffer(audioCtx);
-  const hasStereo = typeof audioCtx.createStereoPanner === 'function';
+function rand01() {
+  return Math.random();
+}
 
-  // Deterministischer PRNG
-  let rngState = 0x9E3779B9 >>> 0;
-  function nextRand() {
-    rngState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0;
-    rngState ^= rngState >>> 15;
-    rngState = Math.imul(rngState, 2246822519) >>> 0;
-    rngState ^= rngState >>> 13;
-    return (rngState >>> 0) / 4294967296;
-  }
-  function randRange(min, max) {
-    return min + (max - min) * nextRand();
-  }
-  function randSigned() {
-    return nextRand() * 2 - 1;
-  }
+function randSigned() {
+  return Math.random() * 2.0 - 1.0;
+}
 
-  // Orbit-Zustand wie im C++-Vorbild
+function randRange(lo, hi) {
+  return lo + Math.random() * (hi - lo);
+}
+
+function softClip(x, lim = 0.75) {
+  if (!Number.isFinite(x)) return 0;
+  const a = Math.abs(x);
+  const k = lim * 0.72;
+  if (a <= k) return x;
+  const sign = x >= 0 ? 1 : -1;
+  const over = a - k;
+  const span = lim - k;
+  return sign * (k + span * (over / (over + span)));
+}
+
+function findParamValue(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) {
+    if (k in params && params[k] !== undefined && params[k] !== null) return params[k];
+  }
+  const lower = {};
+  for (const [k, v] of Object.entries(params)) {
+    lower[String(k).toLowerCase()] = v;
+  }
+  for (const k of keys) {
+    const lk = String(k).toLowerCase();
+    if (lk in lower && lower[lk] !== undefined && lower[lk] !== null) return lower[lk];
+  }
+  return undefined;
+}
+
+function numParam(params, keys, min, max, fallback) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clamp(n, min, max) : fallback;
+}
+
+function normParam(params, keys, fallbackNorm) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallbackNorm;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallbackNorm;
+  const s = n >= 0 && n <= 1 ? n : n / 100;
+  return clamp(s, 0, 1);
+}
+
+export function createEngine({ audioCtx, out }) {
+  const sr = audioCtx.sampleRate || 48000;
+  const invSr = 1.0 / sr;
+  const shapeCv = createCvShaper({ slewSec: 0.03, depth: 0.30, maxLfoHz: 1.5 });
+
+  const smoother = createParamSmoother(
+    {
+      baseHz: 130,
+      orbitSpd: 0.52,
+      cSpace: 0.62,
+      fractHarm: 0.68,
+      space: 0.72,
+      stereoW: 0.86,
+      level: 0.72,
+    },
+    0.012
+  );
+
+  const bufSize = 1024;
+  const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
+
+  const echoLen = Math.max(24576, Math.floor(sr * 1.65));
+  const echoL = new Float32Array(echoLen);
+  const echoR = new Float32Array(echoLen);
+  let echoIdx = 0;
+
   let zx = 0.12;
   let zy = 0.06;
   let cx = -0.74;
   let cy = 0.18;
-  let slowPhaseA = 0.3;
-  let slowPhaseB = 2.1;
-  let escapeEnv = 0.0;
 
-  function stepOrbitSeed() {
-    cx = -0.82 + 0.75 * nextRand() + 0.18 * randSigned();
-    cy = -0.45 + 0.90 * nextRand() + 0.15 * randSigned();
+  let phL = randRange(0, TWO_PI);
+  let phR = randRange(0, TWO_PI);
+  let harmPhL = randRange(0, TWO_PI);
+  let harmPhR = randRange(0, TWO_PI);
+  let slowPhaseA = randRange(0, TWO_PI);
+  let slowPhaseB = randRange(0, TWO_PI);
+
+  let escapeEnv = 0.0;
+  let sparkAz = randSigned() * 0.85;
+  let sparkEl = randSigned() * 0.75;
+  let lpL = 0.0;
+  let lpR = 0.0;
+
+  function stepOrbitSeed(strength = 1.0) {
+    cx = -0.82 + 0.75 * rand01() + 0.18 * randSigned();
+    cy = -0.45 + 0.90 * rand01() + 0.15 * randSigned();
     zx = cx * 0.45 + randSigned() * 0.12;
     zy = cy * 0.45 + randSigned() * 0.12;
-    escapeEnv = 1.0;
+    escapeEnv = clamp(Math.max(escapeEnv * 0.35, strength * randRange(0.75, 1.25)), 0.25, 1.0);
+    sparkAz = randRange(-0.95, 0.95);
+    sparkEl = randRange(-0.85, 0.85);
   }
 
-  // Weites Stereo-Raum- & Echo-Netz
-  const dryBusL = audioCtx.createGain();
-  const dryBusR = audioCtx.createGain();
-  dryBusL.gain.value = 0.82;
-  dryBusR.gain.value = 0.82;
+  stepOrbitSeed(0.75);
 
-  const panL = hasStereo ? audioCtx.createStereoPanner() : null;
-  const panR = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (panL) panL.pan.value = -0.78;
-  if (panR) panR.pan.value = 0.78;
+  proc.onaudioprocess = (ev) => {
+    const outL = ev.outputBuffer.getChannelData(0);
+    const outR = ev.outputBuffer.getChannelData(1);
+    const frames = outL.length;
+    const blockSec = frames * invSr;
 
-  const dL1 = audioCtx.createDelay(4.0);
-  const dR1 = audioCtx.createDelay(4.0);
-  const dL2 = audioCtx.createDelay(4.0);
-  const dR2 = audioCtx.createDelay(4.0);
-
-  dL1.delayTime.value = 0.44;
-  dR1.delayTime.value = 0.73;
-  dL2.delayTime.value = 1.08;
-  dR2.delayTime.value = 1.46;
-
-  const modLfoL = audioCtx.createOscillator();
-  const modLfoR = audioCtx.createOscillator();
-  const modGainL = audioCtx.createGain();
-  const modGainR = audioCtx.createGain();
-  modLfoL.type = 'sine';
-  modLfoR.type = 'sine';
-  modLfoL.frequency.value = 0.048;
-  modLfoR.frequency.value = 0.033;
-  modGainL.gain.value = 0.015;
-  modGainR.gain.value = 0.019;
-
-  const fbLpL = audioCtx.createBiquadFilter();
-  const fbLpR = audioCtx.createBiquadFilter();
-  fbLpL.type = 'lowpass';
-  fbLpR.type = 'lowpass';
-  fbLpL.frequency.value = 1550;
-  fbLpR.frequency.value = 1750;
-
-  const fbHpL = audioCtx.createBiquadFilter();
-  const fbHpR = audioCtx.createBiquadFilter();
-  fbHpL.type = 'highpass';
-  fbHpR.type = 'highpass';
-  fbHpL.frequency.value = 60;
-  fbHpR.frequency.value = 60;
-
-  const fb1L = audioCtx.createGain();
-  const fb1R = audioCtx.createGain();
-  const fb2L = audioCtx.createGain();
-  const fb2R = audioCtx.createGain();
-  fb1L.gain.value = 0.42;
-  fb1R.gain.value = 0.44;
-  fb2L.gain.value = 0.30;
-  fb2R.gain.value = 0.32;
-
-  const wetL = audioCtx.createGain();
-  const wetR = audioCtx.createGain();
-  wetL.gain.value = 0.48;
-  wetR.gain.value = 0.50;
-
-  const wetPanL = hasStereo ? audioCtx.createStereoPanner() : null;
-  const wetPanR = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (wetPanL) wetPanL.pan.value = -0.88;
-  if (wetPanR) wetPanR.pan.value = 0.88;
-
-  const limiter = audioCtx.createDynamicsCompressor();
-  limiter.threshold.value = -11;
-  limiter.knee.value = 18;
-  limiter.ratio.value = 3.5;
-  limiter.attack.value = 0.02;
-  limiter.release.value = 0.25;
-
-  const masterGain = audioCtx.createGain();
-  masterGain.gain.value = 0.84;
-
-  if (panL && panR) {
-    dryBusL.connect(panL);
-    dryBusR.connect(panR);
-    panL.connect(limiter);
-    panR.connect(limiter);
-  } else {
-    dryBusL.connect(limiter);
-    dryBusR.connect(limiter);
-  }
-
-  modLfoL.connect(modGainL);
-  modLfoR.connect(modGainR);
-  modGainL.connect(dL2.delayTime);
-  modGainR.connect(dR2.delayTime);
-
-  dryBusL.connect(dL1);
-  dryBusR.connect(dR1);
-  dryBusL.connect(dL2);
-  dryBusR.connect(dR2);
-
-  dL1.connect(fbLpL);
-  fbLpL.connect(fbHpL);
-  fbHpL.connect(fb1L);
-  fb1L.connect(dR1);
-  fb1L.connect(dR2);
-
-  dR1.connect(fbLpR);
-  fbLpR.connect(fbHpR);
-  fbHpR.connect(fb1R);
-  fb1R.connect(dL1);
-  fb1R.connect(dL2);
-
-  dL2.connect(fb2L);
-  fb2L.connect(dR1);
-  dR2.connect(fb2R);
-  fb2R.connect(dL1);
-
-  dL1.connect(wetL);
-  dL2.connect(wetL);
-  dR1.connect(wetR);
-  dR2.connect(wetR);
-
-  if (wetPanL && wetPanR) {
-    wetL.connect(wetPanL);
-    wetR.connect(wetPanR);
-    wetPanL.connect(limiter);
-    wetPanR.connect(limiter);
-  } else {
-    wetL.connect(limiter);
-    wetR.connect(limiter);
-  }
-
-  limiter.connect(masterGain);
-  masterGain.connect(out);
-
-  const tStart = audioCtx.currentTime;
-  modLfoL.start(tStart);
-  modLfoR.start(tStart);
-
-  let activeVoices = 0;
-  const maxVoices = 3;
-
-  function acquireSlot() {
-    if (activeVoices >= maxVoices) return false;
-    activeVoices += 1;
-    return true;
-  }
-  function releaseSlot() {
-    activeVoices = Math.max(0, activeVoices - 1);
-  }
-
-  function routeVoice(node, panPos) {
-    if (hasStereo && typeof audioCtx.createStereoPanner === 'function') {
-      const p = audioCtx.createStereoPanner();
-      p.pan.setValueAtTime(clamp(panPos, -0.95, 0.95), audioCtx.currentTime);
-      node.connect(p);
-      p.connect(dryBusL);
-      p.connect(dryBusR);
-      return () => {
-        try { p.disconnect(); } catch (_) {}
-      };
+    for (const k of PARAM_KEYS) {
+      smoother.stepSample(k, blockSec, 0.012);
     }
-    const gL = audioCtx.createGain();
-    const gR = audioCtx.createGain();
-    const norm = 0.5 + 0.5 * clamp(panPos, -1, 1);
-    gL.gain.setValueAtTime(Math.max(0.05, 1.0 - norm * 0.8), audioCtx.currentTime);
-    gR.gain.setValueAtTime(Math.max(0.05, 0.2 + norm * 0.8), audioCtx.currentTime);
-    node.connect(gL);
-    node.connect(gR);
-    gL.connect(dryBusL);
-    gR.connect(dryBusR);
-    return () => {
-      try { gL.disconnect(); gR.disconnect(); } catch (_) {}
-    };
-  }
 
-  // Schicht 1: Weicher Orbit-Körper (tiefpassgefilterte Schwebung ohne schrilles Pfeifen)
-  function spawnOrbitPad(baseHz, harmNorm, radNorm, stereoSpread, levelNorm) {
-    if (!acquireSlot()) return;
-    const t = audioCtx.currentTime;
-    const osc1 = audioCtx.createOscillator();
-    const osc2 = audioCtx.createOscillator();
-    const lp = audioCtx.createBiquadFilter();
-    const env = audioCtx.createGain();
-    const mix = audioCtx.createGain();
+    const baseHz = clamp(smoother.get('baseHz'), 65.0, 440.0);
+    const spdNorm = clamp(smoother.get('orbitSpd'), 0.0, 1.0);
+    const cSpaceNorm = clamp(smoother.get('cSpace'), 0.0, 1.0);
+    const harmNorm = clamp(smoother.get('fractHarm'), 0.0, 1.0);
+    const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
+    const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
+    const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
 
-    const f1 = clamp(baseHz * (0.75 + 0.45 * Math.abs(zx)), 48, 420);
-    const f2 = clamp(f1 * (1.0 + randRange(-0.025, 0.025) + 0.5 * harmNorm * (0.5 + 0.5 * radNorm)), 55, 780);
+    slowPhaseA = wrapTwoPi(slowPhaseA + TWO_PI * (0.010 + 0.065 * cSpaceNorm + randSigned() * 0.004) * blockSec);
+    slowPhaseB = wrapTwoPi(slowPhaseB + TWO_PI * (0.0045 + 0.038 * spdNorm + randSigned() * 0.004) * blockSec);
+    const slowA = Math.sin(slowPhaseA);
+    const slowB = Math.sin(slowPhaseB);
 
-    osc1.type = nextRand() < 0.65 ? 'triangle' : 'sine';
-    osc2.type = 'sine';
-    osc1.frequency.setValueAtTime(f1, t);
-    osc2.frequency.setValueAtTime(f2, t);
+    cx = -0.80 + cSpaceNorm * 0.95 + 0.22 * slowA;
+    cy = -0.35 + cSpaceNorm * 0.75 + 0.22 * slowB;
 
-    const attack = randRange(0.55, 1.35);
-    const release = randRange(1.40, 3.10);
-    const dur = attack + release;
+    const steps = 1 + Math.floor(spdNorm * 3.0);
+    let mag2 = zx * zx + zy * zy;
+    for (let s = 0; s < steps; s++) {
+      let nx = zx * zx - zy * zy + cx;
+      let ny = 2.0 * zx * zy + cy;
+      mag2 = nx * nx + ny * ny;
+      if (!Number.isFinite(mag2) || mag2 > 3.6) {
+        nx = cx * 0.45 + randSigned() * 0.08;
+        ny = cy * 0.45 + randSigned() * 0.08;
+        mag2 = nx * nx + ny * ny;
+        escapeEnv = Math.max(escapeEnv, 0.85);
+        sparkAz = randRange(-0.95, 0.95);
+        sparkEl = randRange(-0.85, 0.85);
+      }
+      zx = clamp(nx, -2.5, 2.5);
+      zy = clamp(ny, -2.5, 2.5);
+    }
 
-    osc1.frequency.exponentialRampToValueAtTime(clamp(f1 * randRange(0.82, 1.22), 42, 460), t + dur);
-    osc2.frequency.exponentialRampToValueAtTime(clamp(f2 * randRange(0.82, 1.22), 50, 820), t + dur);
+    const radNorm = clamp(Math.sqrt(Math.max(mag2, 0.0)) * 0.55, 0.0, 1.0);
+    const freqL = clamp(baseHz * (1.0 + zx * 0.42 + 0.04 * slowA), 40.0, 2200.0);
+    const freqR = clamp(baseHz * (1.0 + zy * 0.42 - 0.04 * slowB), 40.0, 2200.0);
 
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(clamp(190 + harmNorm * 550 + radNorm * 450, 140, 1600), t);
-    lp.frequency.exponentialRampToValueAtTime(clamp(120 + radNorm * 320, 90, 900), t + dur);
-    lp.Q.setValueAtTime(randRange(0.8, 2.4), t);
+    const incL = TWO_PI * freqL * invSr;
+    const incR = TWO_PI * freqR * invSr;
+    const harmIncL = TWO_PI * clamp(freqL * (1.5 + 1.25 * radNorm), 80.0, 4400.0) * invSr;
+    const harmIncR = TWO_PI * clamp(freqR * (2.0 + 1.50 * (1.0 - radNorm)), 80.0, 4400.0) * invSr;
 
-    const peak = clamp(randRange(0.035, 0.085) * (0.45 + 0.75 * levelNorm), 0.005, 0.14);
-    env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(peak, t + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const escDecay = Math.exp(-blockSec / 0.14);
+    const lpAlpha = clamp(TWO_PI * (1100.0 + 2600.0 * (0.35 + 0.65 * radNorm)) * invSr, 0.015, 0.82);
 
-    mix.gain.value = 0.55;
-    osc1.connect(mix);
-    osc2.connect(mix);
-    mix.connect(lp);
-    lp.connect(env);
+    const tapL = Math.floor(clamp(sr * (0.13 + 0.22 * spaceNorm + 0.03 * slowA), 64, echoLen - 32));
+    const tapR = Math.floor(clamp(sr * (0.21 + 0.28 * spaceNorm - 0.03 * slowB), 64, echoLen - 32));
+    const fb = clamp(0.26 + 0.36 * spaceNorm, 0.0, 0.62);
+    const wet = clamp(0.22 + 0.42 * spaceNorm, 0.0, 0.62);
+    const dry = 1.0 - 0.30 * wet;
+    const spread = 0.25 + 0.45 * stereoNorm;
+    const outGain = Math.pow(levelNorm, 0.72) * 0.75;
 
-    const cleanup = routeVoice(env, randSigned() * stereoSpread);
+    const az = clamp(sparkAz * (0.25 + 0.75 * stereoNorm), -1.0, 1.0);
+    const elev = 1.0 + sparkEl * 0.14 * stereoNorm;
+    const itd = Math.round(az * sr * 0.0008);
 
-    osc1.start(t);
-    osc2.start(t);
-    osc1.stop(t + dur + 0.06);
-    osc2.stop(t + dur + 0.06);
+    for (let i = 0; i < frames; i++) {
+      phL = wrapTwoPi(phL + incL);
+      phR = wrapTwoPi(phR + incR);
+      harmPhL = wrapTwoPi(harmPhL + harmIncL);
+      harmPhR = wrapTwoPi(harmPhR + harmIncR);
+      escapeEnv *= escDecay;
 
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      releaseSlot();
-      cleanup();
-      try { osc1.disconnect(); osc2.disconnect(); mix.disconnect(); lp.disconnect(); env.disconnect(); } catch (_) {}
-    };
-    osc1.onended = finish;
-    setTimeout(finish, (dur + 0.2) * 1000);
-  }
+      const bodyL = Math.sin(phL) * 0.16 + Math.sin(phL * 2.0) * (0.10 * harmNorm);
+      const bodyR = Math.sin(phR) * 0.16 + Math.sin(phR * 2.0) * (0.10 * harmNorm);
 
-  // Schicht 2: Gefilterter Fraktal-/Raum-Wirbel (organisches Rauschen, kein Sinuston)
-  function spawnFractalSwirl(harmNorm, radNorm, stereoSpread, levelNorm) {
-    if (!acquireSlot()) return;
-    const t = audioCtx.currentTime;
-    const src = audioCtx.createBufferSource();
-    src.buffer = noiseBuf;
-    src.loop = true;
+      const orbitShimmL = Math.sin(harmPhL) * (0.06 + 0.14 * harmNorm) * (0.4 + 0.6 * radNorm);
+      const orbitShimmR = Math.sin(harmPhR) * (0.06 + 0.14 * harmNorm) * (0.4 + 0.6 * (1.0 - radNorm));
 
-    const bp = audioCtx.createBiquadFilter();
-    const env = audioCtx.createGain();
+      const spark = rand01() < (0.0003 + 0.0025 * escapeEnv * harmNorm)
+        ? randSigned() * 0.14 * escapeEnv * randRange(0.75, 1.25)
+        : 0.0;
 
-    const fStart = clamp(220 + harmNorm * 1400 + radNorm * 900, 140, 2800);
-    const fEnd = clamp(fStart * randRange(0.55, 1.45), 110, 2600);
-    const attack = randRange(0.30, 0.95);
-    const release = randRange(1.00, 2.40);
-    const dur = attack + release;
+      const idxItdL = (echoIdx - Math.max(0, itd) + echoLen) % echoLen;
+      const idxItdR = (echoIdx - Math.max(0, -itd) + echoLen) % echoLen;
+      const dItdL = (echoL[idxItdL] || 0.0) * 0.14;
+      const dItdR = (echoR[idxItdR] || 0.0) * 0.14;
 
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(fStart, t);
-    bp.frequency.exponentialRampToValueAtTime(fEnd, t + dur);
-    bp.Q.setValueAtTime(randRange(0.9, 3.4), t);
+      const rawL = (bodyL + orbitShimmL + spark + dItdL) * elev;
+      const rawR = (bodyR + orbitShimmR - spark * 0.7 + dItdR) * (2.0 - elev);
 
-    const peak = clamp(randRange(0.025, 0.07) * (0.4 + 0.8 * levelNorm), 0.004, 0.12);
-    env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(peak, t + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      const sL = rawL * (0.5 + spread * 0.5) + rawR * (0.5 - spread * 0.5);
+      const sR = rawR * (0.5 + spread * 0.5) + rawL * (0.5 - spread * 0.5);
 
-    src.connect(bp);
-    bp.connect(env);
+      const idxL = (echoIdx - tapL + echoLen) % echoLen;
+      const idxR = (echoIdx - tapR + echoLen) % echoLen;
+      const dL = echoL[idxL] || 0.0;
+      const dR = echoR[idxR] || 0.0;
 
-    const cleanup = routeVoice(env, randSigned() * stereoSpread);
+      echoL[echoIdx] = softClip(sL * 0.55 + dR * fb * 0.8 + dL * fb * 0.2, 0.66);
+      echoR[echoIdx] = softClip(sR * 0.55 + dL * fb * 0.8 + dR * fb * 0.2, 0.66);
+      echoIdx = (echoIdx + 1) % echoLen;
 
-    src.start(t, randRange(0, 1.8));
-    src.stop(t + dur + 0.06);
+      lpL += lpAlpha * (sL * dry + dL * wet - lpL);
+      lpR += lpAlpha * (sR * dry + dR * wet - lpR);
 
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      releaseSlot();
-      cleanup();
-      try { src.disconnect(); bp.disconnect(); env.disconnect(); } catch (_) {}
-    };
-    src.onended = finish;
-    setTimeout(finish, (dur + 0.2) * 1000);
-  }
+      outL[i] = softClip(lpL * outGain, 0.75);
+      outR[i] = softClip(lpR * outGain, 0.75);
+    }
+  };
 
-  let lastNow = null;
-  let eventTimer = randRange(1.1, 2.6);
-  let pauseTimer = 0.0;
+  proc.connect(out);
 
   return {
-    update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
-      const dt = lastNow === null ? 0.05 : clamp(now - lastNow, 0.005, 0.25);
-      lastNow = now;
-
-      const { c3, n0, n1, n2, n3, amt } = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
-
-      const baseHz = clamp(Number.isFinite(Number(params.BASE_HZ)) ? Number(params.BASE_HZ) : f0, 55, 520);
-      const spdNorm = clamp((Number.isFinite(Number(params.ORBIT_SPD)) ? Number(params.ORBIT_SPD) / 100 : n0) + 0.25 * n0, 0, 1);
-      const cSpaceNorm = clamp((Number.isFinite(Number(params.C_SPACE)) ? Number(params.C_SPACE) / 100 : n1) + 0.25 * n1, 0, 1);
-      const harmNorm = clamp((Number.isFinite(Number(params.FRACT_HARM)) ? Number(params.FRACT_HARM) / 100 : n2) + 0.25 * n2, 0, 1);
-      const spaceNorm = clamp((Number.isFinite(Number(params.SPACE)) ? Number(params.SPACE) / 100 : n3) + 0.25 * n3, 0, 1);
-      const stereoNorm = clamp((Number.isFinite(Number(params.STEREO_W)) ? Number(params.STEREO_W) / 100 : 0.85) + 0.2 * Math.abs(c3), 0, 1);
-      const levelNorm = clamp(Number.isFinite(Number(params.LEVEL)) ? Number(params.LEVEL) / 100 : 0.72, 0, 1);
-
-      slowPhaseA = wrapTwoPi(slowPhaseA + TWO_PI * (0.012 + 0.06 * cSpaceNorm) * dt);
-      slowPhaseB = wrapTwoPi(slowPhaseB + TWO_PI * (0.006 + 0.04 * spdNorm) * dt);
-      const slowA = Math.sin(slowPhaseA);
-      const slowB = Math.sin(slowPhaseB);
-
-      cx = -0.80 + cSpaceNorm * 0.95 + 0.22 * slowA;
-      cy = -0.35 + cSpaceNorm * 0.75 + 0.22 * slowB;
-
-      const steps = 1 + Math.floor(spdNorm * 3);
-      let mag2 = zx * zx + zy * zy;
-      for (let s = 0; s < steps; s++) {
-        const nx = zx * zx - zy * zy + cx;
-        const ny = 2.0 * zx * zy + cy;
-        mag2 = nx * nx + ny * ny;
-        if (!Number.isFinite(mag2) || mag2 > 3.6) {
-          zx = cx * 0.45 + randSigned() * 0.08;
-          zy = cy * 0.45 + randSigned() * 0.08;
-          mag2 = zx * zx + zy * zy;
-          escapeEnv = Math.max(escapeEnv, 0.85);
-        } else {
-          zx = nx;
-          zy = ny;
-        }
-      }
-      escapeEnv *= Math.exp(-dt / 0.65);
-
-      const radNorm = clamp(Math.sqrt(Math.max(mag2, 0)) * 0.55, 0, 1);
-
-      dL1.delayTime.setTargetAtTime(0.32 + spaceNorm * 0.55 + 0.03 * slowA, now, 0.25);
-      dR1.delayTime.setTargetAtTime(0.55 + spaceNorm * 0.78 - 0.03 * slowB, now, 0.25);
-      dL2.delayTime.setTargetAtTime(0.88 + spaceNorm * 1.05, now, 0.30);
-      dR2.delayTime.setTargetAtTime(1.24 + spaceNorm * 1.35, now, 0.30);
-
-      const fb = clamp(0.28 + spaceNorm * 0.32, 0, 0.62);
-      fb1L.gain.setTargetAtTime(fb, now, 0.25);
-      fb1R.gain.setTargetAtTime(fb * 1.03, now, 0.25);
-      fb2L.gain.setTargetAtTime(fb * 0.72, now, 0.30);
-      fb2R.gain.setTargetAtTime(fb * 0.75, now, 0.30);
-
-      const wet = clamp(0.30 + spaceNorm * 0.35, 0, 0.65);
-      wetL.gain.setTargetAtTime(wet, now, 0.25);
-      wetR.gain.setTargetAtTime(wet * 1.03, now, 0.25);
-
-      const spread = clamp(0.45 + stereoNorm * 0.52, 0.2, 0.98);
-      if (panL && panR) {
-        const sway = 0.12 * slowA;
-        panL.pan.setTargetAtTime(clamp(-0.55 - stereoNorm * 0.42 + sway, -0.98, -0.35), now, 0.30);
-        panR.pan.setTargetAtTime(clamp(0.55 + stereoNorm * 0.42 + sway, 0.35, 0.98), now, 0.30);
-      }
-
-      if (pauseTimer > 0) {
-        pauseTimer = Math.max(0, pauseTimer - dt);
-        return;
-      }
-
-      const pace = clamp((0.45 + spdNorm * 0.75) * (0.5 + amt), 0.25, 1.6);
-      eventTimer -= dt * pace;
-      if (eventTimer <= 0) {
-        if (nextRand() < 0.58) {
-          spawnOrbitPad(baseHz, harmNorm, radNorm, spread, levelNorm);
-        } else {
-          spawnFractalSwirl(harmNorm, radNorm, spread, levelNorm);
-        }
-        if (nextRand() < 0.25) {
-          pauseTimer = randRange(1.2, 3.2);
-        }
-        eventTimer = randRange(1.3, 3.4);
+    update({ now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
+      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt: clamp(modAmt * 0.25, 0, 0.3) });
+      smoother.setTargets({
+        baseHz: clamp(
+          numParam(params, ['BASE_HZ', 'base_hz', 'baseHz'], 65, 440, 130) *
+            Math.pow(2, clamp(cv0 * 0.18 * shaped.amt, -0.3, 0.3)),
+          65,
+          440
+        ),
+        orbitSpd: clamp(normParam(params, ['ORBIT_SPD', 'orbit_spd', 'orbitSpd'], 0.52) + 0.08 * (shaped.n1 - 0.5), 0, 1),
+        cSpace: clamp(normParam(params, ['C_SPACE', 'c_space', 'cSpace'], 0.62) + 0.08 * (shaped.n2 - 0.5), 0, 1),
+        fractHarm: clamp(normParam(params, ['FRACT_HARM', 'fract_harm', 'fractHarm'], 0.68) + 0.08 * (shaped.n3 - 0.5), 0, 1),
+        space: normParam(params, ['SPACE', 'space'], 0.72),
+        stereoW: normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.86),
+        level: normParam(params, ['LEVEL', 'level'], 0.72),
+      });
+      if (Math.abs(cv1) > 0.82) {
+        stepOrbitSeed(randRange(0.75, 1.15));
       }
     },
-
-    onGate({ params = {}, modAmt = 0.6 }) {
-      pauseTimer = 0;
-      stepOrbitSeed();
-      const baseHz = clamp(Number(params.BASE_HZ) || 130, 55, 520);
-      const harmNorm = clamp((Number(params.FRACT_HARM) || 68) / 100, 0, 1);
-      const spaceNorm = clamp((Number(params.SPACE) || 72) / 100, 0, 1);
-      const stereoNorm = clamp((Number(params.STEREO_W) || 86) / 100, 0, 1);
-      const levelNorm = clamp(((Number(params.LEVEL) || 72) / 100) * (0.7 + 0.4 * (modAmt || 0.5)), 0, 1);
-      const spread = clamp(0.5 + stereoNorm * 0.48, 0.25, 0.98);
-
-      if (nextRand() < 0.65) {
-        spawnOrbitPad(baseHz, harmNorm, 0.75 + 0.25 * spaceNorm, spread, levelNorm);
-      } else {
-        spawnFractalSwirl(harmNorm, 0.7 + 0.3 * spaceNorm, spread, levelNorm);
+    onAction(actionKey) {
+      if (actionKey === 'ORBIT_TRG' || actionKey === 'ORBIT') {
+        stepOrbitSeed(randRange(0.85, 1.25));
       }
     },
-
+    onGate() {
+      stepOrbitSeed(randRange(0.8, 1.15));
+    },
     destroy() {
-      for (const osc of [modLfoL, modLfoR]) {
-        try { osc.stop(); osc.disconnect(); } catch (_) {}
-      }
-      const nodes = [
-        dryBusL, dryBusR, panL, panR,
-        dL1, dR1, dL2, dR2,
-        modGainL, modGainR,
-        fbLpL, fbLpR, fbHpL, fbHpR,
-        fb1L, fb1R, fb2L, fb2R, wetL, wetR,
-        wetPanL, wetPanR, limiter, masterGain
-      ];
-      for (const n of nodes) {
-        if (n) {
-          try { n.disconnect(); } catch (_) {}
-        }
-      }
-    }
+      try {
+        proc.onaudioprocess = null;
+        proc.disconnect();
+      } catch (_) {}
+    },
   };
 }

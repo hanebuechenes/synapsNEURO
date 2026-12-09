@@ -1,541 +1,586 @@
-import { createCvShaper } from './cv_util.js';
+import { createCvShaper, createParamSmoother } from './cv_util.js';
 
-// Mycelium Wide-Space Ambient Engine
-// Weites Stereo, großer Raum, verspieltes leichtes Delay-Echo, gezielte Pausen & wenig Überlagerung
-export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
-  const shapeCv = createCvShaper({ slewSec: 0.75, depth: 0.55, maxLfoHz: 0.8 });
-  const noiseBuf = makeNoiseBuffer(audioCtx);
-  const hasStereo = typeof audioCtx.createStereoPanner === 'function';
+const MY_TWO_PI = Math.PI * 2;
+const SCALE_RATIOS = [1.0, 1.125, 1.25, 1.5, 1.667, 2.0, 2.25, 2.667];
+const DX = [1, 0, -1, 0];
+const DY = [0, 1, 0, -1];
+const GRID_W = 16;
+const GRID_H = 16;
+const GRID_CELLS = GRID_W * GRID_H;
+const HYPHAE_COUNT = 8;
+const PLUCK_VOICES = 8;
+const SPORE_VOICES = 8;
+const PARAM_KEYS = [
+  'moisture', 'toxicity', 'space', 'sporeRm', 'fmDepth',
+  'spores', 'root', 'stereo', 'level', 'clkStep', 'seed'
+];
 
-  // Deterministischer PRNG für lebendige, nicht-repetitive Verläufe
-  let rngState = 0x5EED1234 >>> 0;
-  function nextRand() {
-    rngState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0;
-    rngState ^= rngState >>> 15;
-    rngState = Math.imul(rngState, 2246822519) >>> 0;
-    rngState ^= rngState >>> 13;
-    return (rngState >>> 0) / 4294967296;
+function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function wrapTwoPi(a) {
+  if (!Number.isFinite(a)) return 0;
+  let x = a % MY_TWO_PI;
+  if (x < 0) x += MY_TWO_PI;
+  return x;
+}
+
+function softLimit(x, ceiling = 0.52) {
+  if (!Number.isFinite(x)) return 0;
+  const lim = Math.max(ceiling, 0.05);
+  const ax = Math.abs(x);
+  const knee = lim * 0.72;
+  if (ax <= knee) return x;
+  const sign = x >= 0 ? 1 : -1;
+  const over = ax - knee;
+  const span = lim - knee;
+  return sign * (knee + span * (over / (over + span)));
+}
+
+function findParamValue(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) {
+    if (k in params && params[k] !== undefined && params[k] !== null) return params[k];
   }
-  function randRange(min, max) {
-    return min + (max - min) * nextRand();
+  const lower = {};
+  for (const [k, v] of Object.entries(params)) {
+    lower[String(k).toLowerCase()] = v;
   }
-
-  // Wachstums-Grid (20x16)
-  const gridW = 20;
-  const gridH = 16;
-  const grid = new Float32Array(gridW * gridH);
-  const nutrients = new Float32Array(gridW * gridH);
-  let hyphaX = 10;
-  let hyphaY = 8;
-  let hyphaDir = 1;
-
-  function reseedGrid(seedNum) {
-    const s = Math.max(1, Math.floor(Math.abs(seedNum || 110))) >>> 0;
-    rngState = (Math.imul(s, 2654435761) ^ 0xA5A5A5A5) >>> 0;
-    if (rngState === 0) rngState = 0x13579BDF;
-    for (let i = 0; i < grid.length; i++) {
-      nutrients[i] = nextRand() < 0.30 ? randRange(0.25, 1.0) : randRange(0.0, 0.12);
-      grid[i] = randRange(0.0, 0.25);
-    }
-    hyphaX = Math.floor(nextRand() * gridW);
-    hyphaY = Math.floor(nextRand() * gridH);
-    hyphaDir = Math.floor(nextRand() * 4) & 3;
+  for (const k of keys) {
+    const lk = String(k).toLowerCase();
+    if (lk in lower && lower[lk] !== undefined && lower[lk] !== null) return lower[lk];
   }
-  reseedGrid(110);
+  return undefined;
+}
 
-  // Weite Stereo-Busse & großer Raum-Echo-Verbund
-  const dryBusL = audioCtx.createGain();
-  const dryBusR = audioCtx.createGain();
-  dryBusL.gain.value = 0.85;
-  dryBusR.gain.value = 0.85;
+function numParam(params, keys, min, max, fallback) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clamp(n, min, max) : fallback;
+}
 
-  const panL = hasStereo ? audioCtx.createStereoPanner() : null;
-  const panR = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (panL) panL.pan.value = -0.82;
-  if (panR) panR.pan.value = 0.82;
+function normParam(params, keys, fallbackNorm) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallbackNorm;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallbackNorm;
+  const s = n >= 0 && n <= 1 ? n : n / 100;
+  return clamp(s, 0, 1);
+}
 
-  // 3 Stereo-Delay-Paare für weiten, tiefen Raum mit leichten Echo-Spielereien
-  const dL1 = audioCtx.createDelay(4.0);
-  const dR1 = audioCtx.createDelay(4.0);
-  const dL2 = audioCtx.createDelay(4.0);
-  const dR2 = audioCtx.createDelay(4.0);
-  const dL3 = audioCtx.createDelay(4.0);
-  const dR3 = audioCtx.createDelay(4.0);
+export function createEngine({ audioCtx, out }) {
+  const sr = clamp(audioCtx.sampleRate || 48000, 8000, 192000);
+  const invSr = 1.0 / sr;
+  const shapeCv = createCvShaper({ slewSec: 0.035, depth: 0.35, maxLfoHz: 1.5 });
 
-  dL1.delayTime.value = 0.48;
-  dR1.delayTime.value = 0.79;
-  dL2.delayTime.value = 1.12;
-  dR2.delayTime.value = 1.47;
-  dL3.delayTime.value = 1.85;
-  dR3.delayTime.value = 2.28;
+  const smoother = createParamSmoother(
+    {
+      moisture: 0.55,
+      toxicity: 0.35,
+      space: 0.68,
+      sporeRm: 0.75,
+      fmDepth: 0.45,
+      spores: 0.48,
+      root: 0,
+      stereo: 0.82,
+      level: 0.65,
+      clkStep: 0,
+      seed: 1337,
+    },
+    0.015
+  );
 
-  // Langsame Delay-Zeit-Modulation für verspielte, weiche Echo-Schwebung ohne Tonhöhen-Leiern
-  const echoModLfo = audioCtx.createOscillator();
-  const echoModLfo2 = audioCtx.createOscillator();
-  const echoModGainL = audioCtx.createGain();
-  const echoModGainR = audioCtx.createGain();
-  echoModLfo.type = 'sine';
-  echoModLfo2.type = 'sine';
-  echoModLfo.frequency.value = 0.055;
-  echoModLfo2.frequency.value = 0.037;
-  echoModGainL.gain.value = 0.018;
-  echoModGainR.gain.value = 0.022;
+  let rng = 0x13579bdf >>> 0;
+  let currentSeed = 1337;
 
-  const fbLpL = audioCtx.createBiquadFilter();
-  const fbLpR = audioCtx.createBiquadFilter();
-  fbLpL.type = 'lowpass';
-  fbLpR.type = 'lowpass';
-  fbLpL.frequency.value = 1650;
-  fbLpR.frequency.value = 1900;
-
-  const fbHpL = audioCtx.createBiquadFilter();
-  const fbHpR = audioCtx.createBiquadFilter();
-  fbHpL.type = 'highpass';
-  fbHpR.type = 'highpass';
-  fbHpL.frequency.value = 55;
-  fbHpR.frequency.value = 55;
-
-  const fb1L = audioCtx.createGain();
-  const fb1R = audioCtx.createGain();
-  const fb2L = audioCtx.createGain();
-  const fb2R = audioCtx.createGain();
-  fb1L.gain.value = 0.44;
-  fb1R.gain.value = 0.46;
-  fb2L.gain.value = 0.34;
-  fb2R.gain.value = 0.36;
-
-  const wetL = audioCtx.createGain();
-  const wetR = audioCtx.createGain();
-  wetL.gain.value = 0.52;
-  wetR.gain.value = 0.54;
-
-  // Sanfter Raum-Panning-Verteiler für die Echo-Rückgaben
-  const wetPanL = hasStereo ? audioCtx.createStereoPanner() : null;
-  const wetPanR = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (wetPanL) wetPanL.pan.value = -0.90;
-  if (wetPanR) wetPanR.pan.value = 0.90;
-
-  const limiter = audioCtx.createDynamicsCompressor();
-  limiter.threshold.value = -11;
-  limiter.knee.value = 20;
-  limiter.ratio.value = 3.5;
-  limiter.attack.value = 0.025;
-  limiter.release.value = 0.30;
-
-  const masterGain = audioCtx.createGain();
-  masterGain.gain.value = 0.86;
-
-  // Dry-Weg
-  if (panL && panR) {
-    dryBusL.connect(panL);
-    dryBusR.connect(panR);
-    panL.connect(limiter);
-    panR.connect(limiter);
-  } else {
-    dryBusL.connect(limiter);
-    dryBusR.connect(limiter);
+  function reseed(newSeed) {
+    const s = Math.max(1, Math.min(9999, Math.round(Number(newSeed) || 1337))) >>> 0;
+    currentSeed = s;
+    rng = ((Math.imul(s, 2654435761) ^ 0xa5a5a5a5) >>> 0);
+    if (rng === 0) rng = 0x13579bdf;
   }
 
-  // Delay-Modulation auf lange Echo-Taps legen
-  echoModLfo.connect(echoModGainL);
-  echoModLfo2.connect(echoModGainR);
-  echoModGainL.connect(dL2.delayTime);
-  echoModGainR.connect(dR2.delayTime);
-  echoModGainL.connect(dL3.delayTime);
-  echoModGainR.connect(dR3.delayTime);
-
-  // Raum-Verteilung in 3 gestaffelte Stereo-Echos
-  dryBusL.connect(dL1);
-  dryBusR.connect(dR1);
-  dryBusL.connect(dL2);
-  dryBusR.connect(dR2);
-  dryBusL.connect(dL3);
-  dryBusR.connect(dR3);
-
-  dL1.connect(fbLpL);
-  fbLpL.connect(fbHpL);
-  fbHpL.connect(fb1L);
-  fb1L.connect(dR1);
-  fb1L.connect(dR2);
-
-  dR1.connect(fbLpR);
-  fbLpR.connect(fbHpR);
-  fbHpR.connect(fb1R);
-  fb1R.connect(dL1);
-  fb1R.connect(dL2);
-
-  dL2.connect(fb2L);
-  fb2L.connect(dR3);
-  dR2.connect(fb2R);
-  fb2R.connect(dL3);
-
-  dL1.connect(wetL);
-  dL2.connect(wetL);
-  dL3.connect(wetL);
-
-  dR1.connect(wetR);
-  dR2.connect(wetR);
-  dR3.connect(wetR);
-
-  if (wetPanL && wetPanR) {
-    wetL.connect(wetPanL);
-    wetR.connect(wetPanR);
-    wetPanL.connect(limiter);
-    wetPanR.connect(limiter);
-  } else {
-    wetL.connect(limiter);
-    wetR.connect(limiter);
+  function rand01() {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+    return rng / 4294967296;
   }
 
-  limiter.connect(masterGain);
-  masterGain.connect(out);
-
-  const t0 = audioCtx.currentTime;
-  echoModLfo.start(t0);
-  echoModLfo2.start(t0);
-
-  // Begrenzung gleichzeitiger Stimmen, damit es nie überfüllt oder matschig klingt
-  let activeVoices = 0;
-  const maxConcurrentVoices = 3;
-
-  function acquireVoiceSlot() {
-    if (activeVoices >= maxConcurrentVoices) return false;
-    activeVoices += 1;
-    return true;
-  }
-  function releaseVoiceSlot() {
-    activeVoices = Math.max(0, activeVoices - 1);
+  function randSigned() {
+    return rand01() * 2.0 - 1.0;
   }
 
-  function routeVoice(node, panPos) {
-    if (hasStereo && typeof audioCtx.createStereoPanner === 'function') {
-      const p = audioCtx.createStereoPanner();
-      p.pan.setValueAtTime(Math.max(-0.96, Math.min(0.96, panPos)), audioCtx.currentTime);
-      node.connect(p);
-      p.connect(dryBusL);
-      p.connect(dryBusR);
-      return () => {
-        try { p.disconnect(); } catch (_) {}
-      };
-    }
-    const gL = audioCtx.createGain();
-    const gR = audioCtx.createGain();
-    const norm = 0.5 + 0.5 * Math.max(-1, Math.min(1, panPos));
-    gL.gain.setValueAtTime(Math.max(0.05, 1.0 - norm * 0.85), audioCtx.currentTime);
-    gR.gain.setValueAtTime(Math.max(0.05, 0.15 + norm * 0.85), audioCtx.currentTime);
-    node.connect(gL);
-    node.connect(gR);
-    gL.connect(dryBusL);
-    gR.connect(dryBusR);
-    return () => {
-      try { gL.disconnect(); gR.disconnect(); } catch (_) {}
-    };
-  }
+  const myceliumGrid = new Uint8Array(GRID_CELLS);
+  const nutrientGrid = new Uint8Array(GRID_CELLS);
+  const hyphaX = new Int32Array(HYPHAE_COUNT);
+  const hyphaY = new Int32Array(HYPHAE_COUNT);
+  const hyphaDir = new Int32Array(HYPHAE_COUNT);
+  let activeNodesCount = 0;
 
-  // Stimme 1: Langsame, weite Faser-/Wurzel-Schwebung
-  function spawnRootDrift(moisture, toxicity, stereoSpread, boost = 1.0) {
-    if (!acquireVoiceSlot()) return;
-    const t = audioCtx.currentTime;
-    const osc1 = audioCtx.createOscillator();
-    const osc2 = audioCtx.createOscillator();
-    const filter = audioCtx.createBiquadFilter();
-    const env = audioCtx.createGain();
-    const mix = audioCtx.createGain();
-
-    const startHz = randRange(44, 145 + toxicity * 95);
-    const endHz = Math.max(34, startHz * randRange(0.75, 1.28));
-    const spreadCents = randRange(-24, 24) + (nextRand() < 0.5 ? -11 : 11);
-
-    osc1.type = nextRand() < 0.7 ? 'sine' : 'triangle';
-    osc2.type = 'sine';
-    osc1.frequency.setValueAtTime(startHz, t);
-    osc2.frequency.setValueAtTime(startHz * Math.pow(2, spreadCents / 1200), t);
-
-    const attack = randRange(0.50, 1.45);
-    const hold = randRange(0.35, 1.30);
-    const release = randRange(1.50, 3.40);
-    const totalDur = attack + hold + release;
-
-    osc1.frequency.exponentialRampToValueAtTime(endHz, t + totalDur);
-    osc2.frequency.exponentialRampToValueAtTime(endHz * Math.pow(2, -spreadCents / 1200), t + totalDur);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(randRange(120, 360), t);
-    filter.frequency.exponentialRampToValueAtTime(randRange(240, 950 + toxicity * 750), t + attack + hold * 0.5);
-    filter.frequency.exponentialRampToValueAtTime(randRange(80, 220), t + totalDur);
-    filter.Q.setValueAtTime(randRange(1.0, 4.0), t);
-
-    const peak = Math.min(0.14, randRange(0.035, 0.09) * (0.7 + 0.45 * moisture) * boost);
-    env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(peak, t + attack);
-    env.gain.setValueAtTime(peak * 0.82, t + attack + hold);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + totalDur);
-
-    mix.gain.value = 0.58;
-    osc1.connect(mix);
-    osc2.connect(mix);
-    mix.connect(filter);
-    filter.connect(env);
-
-    const panPos = randRange(-0.96, 0.96) * (0.55 + 0.45 * stereoSpread);
-    const cleanupPan = routeVoice(env, panPos);
-
-    osc1.start(t);
-    osc2.start(t);
-    osc1.stop(t + totalDur + 0.06);
-    osc2.stop(t + totalDur + 0.06);
-
-    let cleaned = false;
-    const finish = () => {
-      if (cleaned) return;
-      cleaned = true;
-      releaseVoiceSlot();
-      cleanupPan();
-      try { osc1.disconnect(); osc2.disconnect(); mix.disconnect(); filter.disconnect(); env.disconnect(); } catch (_) {}
-    };
-    osc1.onended = finish;
-    setTimeout(finish, (totalDur + 0.2) * 1000);
-  }
-
-  // Stimme 2: Weicher Luft-/Sporen-Wirbel, der gern in die langen Echo-Taps hineinfließt
-  function spawnSporeCurrent(moisture, toxicity, stereoSpread, boost = 1.0) {
-    if (!acquireVoiceSlot()) return;
-    const t = audioCtx.currentTime;
-    const src = audioCtx.createBufferSource();
-    src.buffer = noiseBuf;
-    src.loop = true;
-
-    const bp = audioCtx.createBiquadFilter();
-    bp.type = 'bandpass';
-    const fStart = randRange(240, 2600 + toxicity * 1500);
-    const fEnd = Math.max(120, fStart * randRange(0.5, 1.5));
-    const attack = randRange(0.25, 0.95);
-    const release = randRange(1.0, 2.5);
-    const totalDur = attack + release;
-
-    bp.frequency.setValueAtTime(fStart, t);
-    bp.frequency.exponentialRampToValueAtTime(fEnd, t + totalDur);
-    bp.Q.setValueAtTime(randRange(1.1, 5.2), t);
-
-    const env = audioCtx.createGain();
-    const peak = Math.min(0.13, randRange(0.025, 0.075) * (0.65 + 0.55 * moisture) * boost);
-    env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(peak, t + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + totalDur);
-
-    src.connect(bp);
-    bp.connect(env);
-
-    const panPos = randRange(-0.96, 0.96) * (0.6 + 0.4 * stereoSpread);
-    const cleanupPan = routeVoice(env, panPos);
-
-    src.start(t, randRange(0, 1.9));
-    src.stop(t + totalDur + 0.06);
-
-    let cleaned = false;
-    const finish = () => {
-      if (cleaned) return;
-      cleaned = true;
-      releaseVoiceSlot();
-      cleanupPan();
-      try { src.disconnect(); bp.disconnect(); env.disconnect(); } catch (_) {}
-    };
-    src.onended = finish;
-    setTimeout(finish, (totalDur + 0.2) * 1000);
-  }
-
-  // Stimme 3: Feine, vereinzelt aufleuchtende Sporen-Resonanz (mit langem Nachhall im Echo)
-  function spawnSporeSpark(moisture, toxicity, stereoSpread, boost = 1.0) {
-    if (!acquireVoiceSlot()) return;
-    const t = audioCtx.currentTime;
-    const osc = audioCtx.createOscillator();
-    const bp = audioCtx.createBiquadFilter();
-    const env = audioCtx.createGain();
-
-    const freq = randRange(190, 2100 + toxicity * 1300);
-    const attack = randRange(0.30, 1.05);
-    const release = randRange(1.30, 3.10);
-    const totalDur = attack + release;
-
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, t);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(95, freq * randRange(0.84, 1.16)), t + totalDur);
-
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(freq * randRange(0.85, 1.3), t);
-    bp.Q.setValueAtTime(randRange(2.2, 6.5), t);
-
-    const peak = Math.min(0.085, randRange(0.012, 0.048) * (0.6 + 0.45 * moisture) * boost);
-    env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(peak, t + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + totalDur);
-
-    osc.connect(bp);
-    bp.connect(env);
-
-    const panPos = randRange(-0.96, 0.96) * (0.65 + 0.35 * stereoSpread);
-    const cleanupPan = routeVoice(env, panPos);
-
-    osc.start(t);
-    osc.stop(t + totalDur + 0.06);
-
-    let cleaned = false;
-    const finish = () => {
-      if (cleaned) return;
-      cleaned = true;
-      releaseVoiceSlot();
-      cleanupPan();
-      try { osc.disconnect(); bp.disconnect(); env.disconnect(); } catch (_) {}
-    };
-    osc.onended = finish;
-    setTimeout(finish, (totalDur + 0.2) * 1000);
-  }
-
-  let lastNow = null;
-  let timer = randRange(1.2, 2.8);
-  let pauseRemaining = 0.0;
-  let lastSeedBucket = -1;
-
-  const dx = [1, 0, -1, 0];
-  const dy = [0, 1, 0, -1];
-
-  function stepNetworkAndSpawn(moisture, toxicity, sporesAmt, stereoSpread) {
-    if (nextRand() < (0.25 + 0.55 * toxicity)) {
-      hyphaDir = (hyphaDir + (nextRand() < 0.5 ? 1 : 3)) & 3;
-    } else if (nextRand() < 0.25) {
-      hyphaDir = (hyphaDir + 1) & 3;
+  function seedNutrients(chaosNorm) {
+    for (let i = 0; i < GRID_CELLS; i++) {
+      myceliumGrid[i] = 0;
+      const r = rand01();
+      let nVal = 0;
+      if (r < 0.28 + 0.14 * chaosNorm) {
+        nVal = Math.min(255, Math.max(0, Math.floor(90 + rand01() * 165)));
+      }
+      nutrientGrid[i] = nVal;
     }
 
-    hyphaX = (hyphaX + dx[hyphaDir] + gridW) % gridW;
-    hyphaY = (hyphaY + dy[hyphaDir] + gridH) % gridH;
-    const idx = hyphaY * gridW + hyphaX;
+    activeNodesCount = 0;
+    for (let h = 0; h < HYPHAE_COUNT; h++) {
+      const x = Math.floor(rand01() * GRID_W) % GRID_W;
+      const y = Math.floor(rand01() * GRID_H) % GRID_H;
+      const d = Math.floor(rand01() * 4.0) & 3;
+      hyphaX[h] = x;
+      hyphaY[h] = y;
+      hyphaDir[h] = d;
 
-    const rich = nutrients[idx] > 0.4;
-    if (rich) {
-      nutrients[idx] *= randRange(0.2, 0.5);
-      grid[idx] = Math.min(1.0, grid[idx] + 0.6);
+      const idx = y * GRID_W + x;
+      if (myceliumGrid[idx] === 0) activeNodesCount++;
+      myceliumGrid[idx] = 220;
+    }
+  }
+
+  const plucks = Array.from({ length: PLUCK_VOICES }, () => ({
+    active: false,
+    carrierPhase: 0.0,
+    modPhase: 0.0,
+    baseFreq: 123.47,
+    env: 0.0,
+    envDecay: 0.9995,
+    fmIndex: 0.5,
+    brightness: 0.5,
+    lpState: 0.0,
+    pan: 0.5,
+    amp: 0.1,
+  }));
+
+  const spores = Array.from({ length: SPORE_VOICES }, () => ({
+    active: false,
+    phase: 0.0,
+    freq: 1200.0,
+    env: 0.0,
+    decay: 0.98,
+    lpState: 0.0,
+    pan: 0.5,
+    amp: 0.05,
+  }));
+
+  const echoLen = Math.max(8192, Math.floor(sr * 0.85));
+  const echoBufL = new Float32Array(echoLen);
+  const echoBufR = new Float32Array(echoLen);
+  let echoWriteIdx = 0;
+  let echoLpL = 0.0;
+  let echoLpR = 0.0;
+  let echoHpL = 0.0;
+  let echoHpR = 0.0;
+
+  let breathPhaseSlow = rand01() * MY_TWO_PI;
+  let breathPhaseMid = rand01() * MY_TWO_PI;
+  let breathPhaseFast = rand01() * MY_TWO_PI;
+  let eventSamplesAcc = 0.0;
+  let nextEventSec = 0.45;
+  let toxBurstEnv = 0.0;
+
+  reseed(currentSeed);
+  seedNutrients(0.35);
+
+  function scheduleNextEvent(moistureNorm, toxicityNorm, breathVal) {
+    const r = rand01();
+    const minSec = 0.07;
+    const maxSec = 2.80;
+
+    let baseSec;
+    if (r < 0.28 + 0.25 * toxicityNorm) {
+      baseSec = minSec + rand01() * (0.45 - 0.20 * moistureNorm);
+    } else if (r < 0.72) {
+      baseSec = 0.25 + rand01() * (1.15 - 0.55 * moistureNorm);
     } else {
-      grid[idx] = Math.min(1.0, grid[idx] + randRange(0.15, 0.45) * (0.5 + moisture));
-      if (nextRand() < 0.25 + 0.35 * moisture) {
-        const rIdx = Math.floor(nextRand() * grid.length);
-        nutrients[rIdx] = Math.min(1.0, nutrients[rIdx] + randRange(0.25, 0.75));
-      }
+      baseSec = 0.85 + rand01() * (maxSec - 1.10 * moistureNorm);
     }
 
-    const boost = rich ? 1.2 : 0.85;
-    // Meist nur 1 (höchstens 2) Stimmen pro Schub, damit Platz für Raum & Pausen bleibt
-    const roll = nextRand();
-    if (roll < 0.42) {
-      spawnRootDrift(moisture, toxicity, stereoSpread, boost);
-    } else if (roll < 0.78) {
-      spawnSporeCurrent(moisture, toxicity, stereoSpread, boost * (0.7 + sporesAmt * 0.6));
-    } else if (sporesAmt > 0.1) {
-      spawnSporeSpark(moisture, toxicity, stereoSpread, boost * (0.6 + sporesAmt * 0.8));
-    }
-
-    // Gelegentliche Atem-/Ruhepause einstreuen, in der nur das weite Echo weiterwebt
-    if (nextRand() < 0.24) {
-      pauseRemaining = randRange(1.4, 3.8);
-    }
+    const breathMod = 0.65 + 0.70 * breathVal;
+    nextEventSec = clamp(baseSec * breathMod, 0.06, 3.60);
+    eventSamplesAcc = 0.0;
   }
 
-  return {
-    update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5 }) {
-      const dt = lastNow === null ? 0.05 : Math.max(0.005, Math.min(0.25, now - lastNow));
-      lastNow = now;
-
-      const { c3, n0, n1, n2, n3, amt } = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
-      const m = Math.max(0.25, Math.min(1.5, 0.45 + amt * 1.6));
-
-      const seedBucket = Math.floor(Math.max(1, Math.min(999, (Number.isFinite(f0) ? f0 : 110))));
-      if (lastSeedBucket !== -1 && Math.abs(seedBucket - lastSeedBucket) >= 12) {
-        reseedGrid(seedBucket);
+  function triggerPluck(freqHz, fmDepth, brightness, decayRate, pan, amp) {
+    let slot = -1;
+    let minEnv = 1e9;
+    for (let i = 0; i < PLUCK_VOICES; i++) {
+      if (!plucks[i].active) {
+        slot = i;
+        break;
       }
-      lastSeedBucket = seedBucket;
+      if (plucks[i].env < minEnv) {
+        minEnv = plucks[i].env;
+        slot = i;
+      }
+    }
+    if (slot < 0) return;
 
-      const moisture = n0;
-      const toxicity = n1;
-      const sporesAmt = n2;
-      const spaceAmt = n3;
-      const stereoSpread = Math.min(1.0, 0.55 + spaceAmt * 0.45 + Math.abs(c3) * 0.25);
+    const v = plucks[slot];
+    v.active = true;
+    v.carrierPhase = rand01() * MY_TWO_PI;
+    v.modPhase = rand01() * MY_TWO_PI;
+    v.baseFreq = clamp(freqHz, 65.0, 1520.0);
+    v.env = 1.0;
+    v.envDecay = clamp(decayRate, 0.9990, 0.99990);
+    v.fmIndex = clamp(fmDepth, 0.0, 5.5);
+    v.brightness = clamp(brightness, 0.15, 1.0);
+    v.lpState = 0.0;
+    v.pan = clamp(pan, 0.05, 0.95);
+    v.amp = clamp(amp, 0.03, 0.26);
+  }
 
-      // Großer Raum & leichte Echo-Spielereien über SPACE / CV3
-      dL1.delayTime.setTargetAtTime(0.36 + spaceAmt * 0.65, now, 0.30);
-      dR1.delayTime.setTargetAtTime(0.62 + spaceAmt * 0.92, now, 0.30);
-      dL2.delayTime.setTargetAtTime(0.95 + spaceAmt * 1.15, now, 0.35);
-      dR2.delayTime.setTargetAtTime(1.28 + spaceAmt * 1.45, now, 0.35);
-      dL3.delayTime.setTargetAtTime(1.65 + spaceAmt * 1.75, now, 0.40);
-      dR3.delayTime.setTargetAtTime(2.05 + spaceAmt * 2.10, now, 0.40);
+  function triggerSpore(freqHz, decayRate, pan, amp) {
+    let slot = -1;
+    let minEnv = 1e9;
+    for (let i = 0; i < SPORE_VOICES; i++) {
+      if (!spores[i].active) {
+        slot = i;
+        break;
+      }
+      if (spores[i].env < minEnv) {
+        minEnv = spores[i].env;
+        slot = i;
+      }
+    }
+    if (slot < 0) return;
 
-      echoModGainL.gain.setTargetAtTime(0.006 + spaceAmt * 0.032 * m, now, 0.35);
-      echoModGainR.gain.setTargetAtTime(0.008 + spaceAmt * 0.038 * m, now, 0.35);
+    const s = spores[slot];
+    s.active = true;
+    s.phase = rand01() * MY_TWO_PI;
+    s.freq = clamp(freqHz, 620.0, 3800.0);
+    s.env = 1.0;
+    s.decay = clamp(decayRate, 0.955, 0.994);
+    s.lpState = 0.0;
+    s.pan = clamp(pan, 0.05, 0.95);
+    s.amp = clamp(amp, 0.02, 0.12);
+  }
 
-      const fbMain = Math.min(0.64, 0.30 + spaceAmt * 0.32);
-      const fbSub = Math.min(0.52, 0.20 + spaceAmt * 0.30);
-      fb1L.gain.setTargetAtTime(fbMain, now, 0.30);
-      fb1R.gain.setTargetAtTime(fbMain * 1.03, now, 0.30);
-      fb2L.gain.setTargetAtTime(fbSub, now, 0.35);
-      fb2R.gain.setTargetAtTime(fbSub * 1.04, now, 0.35);
+  function stepGrowth(moistureNorm, toxicityNorm, rootSemis, stereoNorm, breathVal, fmNorm, sporeNorm) {
+    const semiFactor = 1.0 + rootSemis * 0.05946;
+    const rootHz = clamp(123.47 * semiFactor, 60.0, 260.0);
 
-      const wet = Math.min(0.70, 0.34 + spaceAmt * 0.34);
-      wetL.gain.setTargetAtTime(wet, now, 0.30);
-      wetR.gain.setTargetAtTime(wet * 1.03, now, 0.30);
+    if (rand01() < 0.25 + 0.55 * moistureNorm) {
+      const rIdx = Math.floor(rand01() * GRID_CELLS) % GRID_CELLS;
+      nutrientGrid[rIdx] = Math.min(255, Math.floor(nutrientGrid[rIdx] + 50.0 + rand01() * 110.0));
+    }
 
-      if (panL && panR) {
-        const sway = Math.sin(now * 0.08) * 0.14 + c3 * 0.18;
-        panL.pan.setTargetAtTime(Math.max(-0.98, Math.min(-0.45, -0.82 + sway)), now, 0.35);
-        panR.pan.setTargetAtTime(Math.max(0.45, Math.min(0.98, 0.82 + sway)), now, 0.35);
+    const activeH = Math.min(HYPHAE_COUNT, 1 + Math.floor(rand01() * HYPHAE_COUNT));
+
+    for (let h = 0; h < activeH; h++) {
+      if (toxicityNorm > 0.04 && rand01() < toxicityNorm * 0.30) {
+        const curIdx = hyphaY[h] * GRID_W + hyphaX[h];
+        if (myceliumGrid[curIdx] > 0) {
+          myceliumGrid[curIdx] = 0;
+          if (activeNodesCount > 0) activeNodesCount--;
+        }
+        hyphaX[h] = Math.floor(rand01() * GRID_W) % GRID_W;
+        hyphaY[h] = Math.floor(rand01() * GRID_H) % GRID_H;
+        hyphaDir[h] = Math.floor(rand01() * 4.0) & 3;
+        toxBurstEnv = Math.max(toxBurstEnv, 0.25 + rand01() * 0.55 * toxicityNorm);
+
+        if (sporeNorm > 0.03 && rand01() < 0.30 + 0.60 * sporeNorm) {
+          const sFreq = 720.0 + rand01() * 2700.0;
+          const sDec = 0.960 + rand01() * 0.032;
+          const sPan = clamp(0.5 + randSigned() * 0.48 * stereoNorm, 0.05, 0.95);
+          triggerSpore(sFreq, sDec, sPan, 0.03 + rand01() * 0.07 * sporeNorm);
+        }
       }
 
-      if (pauseRemaining > 0) {
-        pauseRemaining = Math.max(0, pauseRemaining - dt);
-        return;
+      if (rand01() < 0.25 + toxicityNorm * 0.55) {
+        const delta = rand01() < 0.5 ? 1 : 3;
+        hyphaDir[h] = (hyphaDir[h] + delta) & 3;
       }
 
-      const rate = Math.max(0.30, (0.45 + moisture * 0.70 + toxicity * 0.80) * m);
-      timer -= dt * rate;
-      if (timer <= 0) {
-        stepNetworkAndSpawn(moisture, toxicity, sporesAmt, stereoSpread);
-        timer = randRange(1.4, 3.8);
-      }
-    },
+      const nx = (hyphaX[h] + DX[hyphaDir[h]] + GRID_W) % GRID_W;
+      const ny = (hyphaY[h] + DY[hyphaDir[h]] + GRID_H) % GRID_H;
+      hyphaX[h] = nx;
+      hyphaY[h] = ny;
 
-    onGate({ cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.6 }) {
-      pauseRemaining = 0.0;
-      const m = Math.max(0.35, Math.min(1.5, 0.5 + (modAmt || 0.5)));
-      const mo = Math.max(0, Math.min(1, 0.5 + 0.5 * cv0));
-      const tx = Math.max(0, Math.min(1, 0.5 + 0.5 * cv1));
-      const sp = Math.max(0, Math.min(1, 0.5 + 0.5 * cv2));
-      const st = Math.min(1.0, 0.60 + Math.abs(cv3 || 0) * 0.40);
+      const idx = ny * GRID_W + nx;
+      if (myceliumGrid[idx] === 0) {
+        activeNodesCount++;
+      }
+      myceliumGrid[idx] = 255;
 
-      // Gate löst gezielt nur 1–2 Schichten aus, damit Platz für das Echo bleibt
-      if (nextRand() < 0.6) {
-        spawnRootDrift(mo, tx, st, 0.9 + 0.3 * m);
-      } else {
-        spawnSporeCurrent(mo, tx, st, 0.9 + 0.3 * m);
-      }
-      if (sp > 0.35 && nextRand() < 0.5) {
-        spawnSporeSpark(mo, tx, st, 0.8 + 0.3 * m);
-      }
-    },
+      const pan = clamp(0.5 + randSigned() * 0.45 * stereoNorm, 0.05, 0.95);
 
-    destroy() {
-      for (const osc of [echoModLfo, echoModLfo2]) {
-        try { osc.stop(); osc.disconnect(); } catch (_) {}
+      if (nutrientGrid[idx] > 25 || rand01() < 0.20 + 0.45 * moistureNorm * breathVal) {
+        const nStrength =
+          nutrientGrid[idx] > 25 ? nutrientGrid[idx] / 255.0 : 0.25 + rand01() * 0.65;
+        if (nutrientGrid[idx] > 25) {
+          nutrientGrid[idx] = Math.floor(nutrientGrid[idx] * (0.20 + 0.35 * rand01()));
+        }
+
+        const scaleIdx = Math.floor(rand01() * 8.0) & 7;
+        const octShift = rand01() < 0.22 ? 0.5 : rand01() > 0.82 ? 1.5 : 1.0;
+        const detune = 1.0 + randSigned() * (0.015 + 0.06 * toxicityNorm);
+        const freq = rootHz * SCALE_RATIOS[scaleIdx] * octShift * detune;
+
+        const fmDepth =
+          (0.15 + rand01() * fmNorm * 4.4) * (0.4 + 0.7 * nStrength + 0.5 * toxicityNorm);
+        const brightness = clamp(0.20 + rand01() * 0.75 * fmNorm + 0.20 * toxicityNorm, 0.15, 1.0);
+        const decay = 0.99915 + rand01() * 0.00070;
+        const amp = clamp(
+          (0.06 + rand01() * 0.16 * nStrength) * (0.50 + 0.60 * breathVal),
+          0.03,
+          0.25
+        );
+        triggerPluck(freq, fmDepth, brightness, decay, pan, amp);
       }
-      const nodes = [
-        dryBusL, dryBusR, panL, panR,
-        dL1, dR1, dL2, dR2, dL3, dR3,
-        echoModGainL, echoModGainR,
-        fbLpL, fbLpR, fbHpL, fbHpR,
-        fb1L, fb1R, fb2L, fb2R, wetL, wetR,
-        wetPanL, wetPanR, limiter, masterGain
-      ];
-      for (const node of nodes) {
-        if (node) {
-          try { node.disconnect(); } catch (_) {}
+
+      if (sporeNorm > 0.03 && rand01() < 0.15 + 0.50 * sporeNorm * (0.4 + 0.8 * breathVal)) {
+        const scaleIdx = Math.floor(rand01() * 8.0) & 7;
+        const sFreq = clamp(
+          rootHz * SCALE_RATIOS[scaleIdx] * (2.0 + rand01() * 4.0) + rand01() * 1200.0,
+          650.0,
+          3600.0
+        );
+        const sDec = 0.958 + rand01() * 0.034;
+        triggerSpore(sFreq, sDec, pan, 0.025 + rand01() * 0.075 * sporeNorm);
+      }
+    }
+
+    for (let i = 0; i < GRID_CELLS; i++) {
+      if (myceliumGrid[i] > 0) {
+        const drop = Math.floor(1.0 + rand01() * (2.0 + toxicityNorm * 16.0));
+        if (myceliumGrid[i] <= drop) {
+          myceliumGrid[i] = 0;
+          if (activeNodesCount > 0) activeNodesCount--;
+        } else {
+          myceliumGrid[i] -= drop;
         }
       }
     }
+
+    if (activeNodesCount < 3) {
+      seedNutrients(toxicityNorm);
+    }
+  }
+
+  function triggerSporeBurst() {
+    toxBurstEnv = 0.85;
+    const mo = clamp(smoother.get('moisture'), 0.0, 1.0);
+    const tx = clamp(smoother.get('toxicity'), 0.0, 1.0);
+    const rt = clamp(smoother.get('root'), -12.0, 12.0);
+    const st = clamp(smoother.get('stereo'), 0.0, 1.0);
+    const fm = clamp(smoother.get('fmDepth'), 0.0, 1.0);
+    const sp = clamp(smoother.get('spores'), 0.0, 1.0);
+    for (let k = 0; k < 3; k++) {
+      stepGrowth(mo, tx, rt, st, 0.8, fm, sp);
+    }
+  }
+
+  const bufSize = 1024;
+  const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
+
+  proc.onaudioprocess = (ev) => {
+    const outL = ev.outputBuffer.getChannelData(0);
+    const outR = ev.outputBuffer.getChannelData(1);
+    const frames = outL.length;
+    const blockSec = frames * invSr;
+
+    for (const k of PARAM_KEYS) {
+      smoother.stepSample(k, blockSec, 0.015);
+    }
+
+    const moistureNorm = clamp(smoother.get('moisture'), 0.0, 1.0);
+    const toxicityNorm = clamp(smoother.get('toxicity'), 0.0, 1.0);
+    const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
+    const sporeRmNorm = clamp(smoother.get('sporeRm'), 0.0, 1.0);
+    const fmNorm = clamp(smoother.get('fmDepth'), 0.0, 1.0);
+    const sporeNorm = clamp(smoother.get('spores'), 0.0, 1.0);
+    const rootSemis = clamp(smoother.get('root'), -12.0, 12.0);
+    const stereoNorm = clamp(smoother.get('stereo'), 0.0, 1.0);
+    const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+    const nextSeed = Math.max(1, Math.min(9999, Math.round(smoother.get('seed'))));
+
+    if (nextSeed !== currentSeed) {
+      reseed(nextSeed);
+      seedNutrients(toxicityNorm);
+    }
+
+    const incSlow = MY_TWO_PI * (0.045 + 0.06 * moistureNorm) * invSr;
+    const incMid = MY_TWO_PI * (0.170 + 0.25 * toxicityNorm) * invSr;
+    const incFast = MY_TWO_PI * (0.730 + 1.40 * toxicityNorm) * invSr;
+
+    const toxDecay = Math.exp(-blockSec / 1.4);
+    toxBurstEnv = clamp(toxBurstEnv * toxDecay, 0.0, 1.0);
+
+    const maxTap = Math.max(8, echoLen - 8);
+    const tap1L = clamp(Math.floor(sr * (0.19 + 0.06 * stereoNorm)), 512, maxTap);
+    const tap1R = clamp(Math.floor(sr * (0.29 + 0.08 * stereoNorm)), 512, maxTap);
+    const tap2L = clamp(Math.floor(sr * (0.43 + 0.11 * spaceNorm)), 1024, maxTap);
+    const tap2R = clamp(Math.floor(sr * (0.57 + 0.14 * spaceNorm)), 1024, maxTap);
+
+    const echoFeedback = clamp(0.32 + spaceNorm * 0.44, 0.10, 0.76);
+    const echoWet = spaceNorm * 0.65;
+    const sporeEchoMul = 0.25 + sporeRmNorm * 1.45;
+    const outGain = levelNorm * 0.45;
+
+    for (let i = 0; i < frames; i++) {
+      breathPhaseSlow = wrapTwoPi(breathPhaseSlow + incSlow);
+      breathPhaseMid = wrapTwoPi(breathPhaseMid + incMid);
+      breathPhaseFast = wrapTwoPi(breathPhaseFast + incFast);
+
+      const bSlow = 0.5 + 0.5 * Math.sin(breathPhaseSlow);
+      const bMid = 0.5 + 0.5 * Math.sin(breathPhaseMid);
+      const bFast = 0.5 + 0.5 * Math.sin(breathPhaseFast);
+      const breathVal = clamp(0.55 * bSlow + 0.30 * bMid + 0.15 * bFast, 0.0, 1.0);
+
+      eventSamplesAcc += 1.0;
+      if (eventSamplesAcc >= nextEventSec * sr) {
+        stepGrowth(moistureNorm, toxicityNorm, rootSemis, stereoNorm, breathVal, fmNorm, sporeNorm);
+        scheduleNextEvent(moistureNorm, toxicityNorm, breathVal);
+      }
+
+      let dryL = 0.0;
+      let dryR = 0.0;
+      let sporeSendL = 0.0;
+      let sporeSendR = 0.0;
+
+      for (let pIdx = 0; pIdx < PLUCK_VOICES; pIdx++) {
+        const v = plucks[pIdx];
+        if (!v.active) continue;
+
+        const modSig = Math.sin(v.modPhase);
+        v.modPhase = wrapTwoPi(v.modPhase + MY_TWO_PI * (v.baseFreq * 2.0) * invSr);
+
+        const instFreq = clamp(
+          v.baseFreq + modSig * v.baseFreq * 0.24 * v.fmIndex * v.env,
+          40.0,
+          3400.0
+        );
+        v.carrierPhase = wrapTwoPi(v.carrierPhase + MY_TWO_PI * instFreq * invSr);
+
+        const rawVoice = Math.sin(v.carrierPhase) * v.env * v.amp;
+        const lpCoeff = clamp(0.22 + 0.65 * v.brightness * v.env, 0.12, 0.92);
+        v.lpState += lpCoeff * (rawVoice - v.lpState);
+
+        dryL += v.lpState * (1.0 - v.pan);
+        dryR += v.lpState * v.pan;
+
+        v.env *= v.envDecay;
+        if (v.env < 0.0007) {
+          v.active = false;
+          v.env = 0.0;
+        }
+      }
+
+      for (let sIdx = 0; sIdx < SPORE_VOICES; sIdx++) {
+        const s = spores[sIdx];
+        if (!s.active) continue;
+
+        s.phase = wrapTwoPi(s.phase + MY_TWO_PI * s.freq * invSr);
+        const rawSpore = Math.sin(s.phase) * s.env * s.amp;
+        s.lpState += 0.45 * (rawSpore - s.lpState);
+
+        const spL = s.lpState * (1.0 - s.pan);
+        const spR = s.lpState * s.pan;
+
+        dryL += spL * 0.45;
+        dryR += spR * 0.45;
+        sporeSendL += spL * sporeEchoMul;
+        sporeSendR += spR * sporeEchoMul;
+
+        s.env *= s.decay;
+        if (s.env < 0.0008) {
+          s.active = false;
+          s.env = 0.0;
+        }
+      }
+
+      const r1L = (echoWriteIdx - tap1L + echoLen) % echoLen;
+      const r1R = (echoWriteIdx - tap1R + echoLen) % echoLen;
+      const r2L = (echoWriteIdx - tap2L + echoLen) % echoLen;
+      const r2R = (echoWriteIdx - tap2R + echoLen) % echoLen;
+
+      const eL = 0.65 * (echoBufL[r1L] || 0.0) + 0.35 * (echoBufL[r2L] || 0.0);
+      const eR = 0.65 * (echoBufR[r1R] || 0.0) + 0.35 * (echoBufR[r2R] || 0.0);
+
+      echoLpL += 0.32 * (eL - echoLpL);
+      echoLpR += 0.32 * (eR - echoLpR);
+
+      echoHpL += 0.015 * (echoLpL - echoHpL);
+      echoHpR += 0.015 * (echoLpR - echoHpR);
+
+      const fbL = echoLpL - echoHpL;
+      const fbR = echoLpR - echoHpR;
+
+      const inL = dryL + sporeSendL + (0.65 * fbL + 0.35 * fbR) * echoFeedback;
+      const inR = dryR + sporeSendR + (0.65 * fbR + 0.35 * fbL) * echoFeedback;
+
+      echoBufL[echoWriteIdx] = clamp(inL, -1.5, 1.5);
+      echoBufR[echoWriteIdx] = clamp(inR, -1.5, 1.5);
+      echoWriteIdx = (echoWriteIdx + 1) % echoLen;
+
+      const mixL = dryL + fbL * echoWet;
+      const mixR = dryR + fbR * echoWet;
+
+      outL[i] = softLimit(mixL * outGain, 0.52);
+      outR[i] = softLimit(mixR * outGain, 0.52);
+    }
+  };
+
+  proc.connect(out);
+
+  return {
+    update({ now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
+      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
+      const baseMoisture = normParam(params, ['MOISTURE', 'moisture'], 0.55);
+      const baseToxicity = normParam(params, ['TOXICITY', 'toxicity'], 0.35);
+      const baseSpace = normParam(params, ['SPACE', 'space'], 0.68);
+      const baseSporeRm = normParam(params, ['SPORE_RM', 'spore_rm', 'sporeRm'], 0.75);
+      const baseFmDepth = normParam(params, ['FM_DEPTH', 'fm_depth', 'fmDepth'], 0.45);
+      const baseSpores = normParam(params, ['SPORES', 'spores'], 0.48);
+      const baseRoot = numParam(params, ['ROOT', 'root'], -12, 12, 0);
+      const baseStereo = normParam(params, ['STEREO', 'stereo'], 0.82);
+      const baseLevel = normParam(params, ['LEVEL', 'level'], 0.65);
+      const clkStepOn = numParam(params, ['CLK_STEP', 'clk_step', 'clkStep'], 0, 1, 0) !== 0;
+      const baseSeed = numParam(params, ['SEED', 'seed'], 1, 9999, 1337);
+
+      smoother.setTargets({
+        moisture: clamp(baseMoisture + 0.25 * shaped.c0, 0, 1),
+        toxicity: clamp(baseToxicity + 0.25 * shaped.c1, 0, 1),
+        space: clamp(baseSpace + 0.20 * shaped.c2, 0, 1),
+        sporeRm: clamp(baseSporeRm + 0.20 * shaped.c3, 0, 1),
+        fmDepth: clamp(baseFmDepth + 0.20 * (shaped.n1 - 0.5), 0, 1),
+        spores: clamp(baseSpores + 0.20 * (shaped.n2 - 0.5), 0, 1),
+        root: clamp(Math.round(baseRoot + shaped.c0 * 4), -12, 12),
+        stereo: baseStereo,
+        level: baseLevel,
+        clkStep: clkStepOn ? 1 : 0,
+        seed: Math.round(baseSeed),
+      });
+
+      if (clkStepOn && Math.abs(cv1) > 0.78) {
+        const bVal = 0.5 + 0.5 * Math.sin(breathPhaseSlow);
+        stepGrowth(baseMoisture, baseToxicity, baseRoot, baseStereo, bVal, baseFmDepth, baseSpores);
+      }
+      if (Math.abs(cv2) > 0.85) {
+        triggerSporeBurst();
+      }
+    },
+    onAction(actionKey) {
+      if (actionKey === 'SPORE_BR' || actionKey === 'SPORE' || actionKey === 'TRIG') {
+        triggerSporeBurst();
+      }
+    },
+    onGate() {
+      triggerSporeBurst();
+    },
+    destroy() {
+      try {
+        proc.onaudioprocess = null;
+        proc.disconnect();
+      } catch (_) {}
+    },
   };
 }

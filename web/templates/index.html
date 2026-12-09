@@ -507,6 +507,16 @@
           <option value="pi_hub_star">Pi Hub Star (Gate + CV)</option>
           <option value="feedback_ring">Feedback Ring (Beta)</option>
           <option value="sparse_chaotic">Sparse Chaotic (Triangular)</option>
+          <option value="ring_chain">Ring Chain (Wanderwelle)</option>
+          <option value="star_hub">Star Hub (Zentralknoten)</option>
+          <option value="bi_reciprocal">Bi-Reciprocal (Gegenkopplung)</option>
+          <option value="harmonic_tree">Harmonic Tree (Kaskade)</option>
+          <option value="energy_gradient">Energy Gradient (Energiefluss)</option>
+          <option value="phase_quadrature">Phase Quadrature (Phasenversatz)</option>
+          <option value="fibonacci_graph">Fibonacci Graph (Sprünge)</option>
+          <option value="sparse_drift">Sparse Drift (Ruhige Drift)</option>
+          <option value="cross_matrix">Cross Matrix (Kreuzkopplung)</option>
+          <option value="gate_web">Gate Web (Gate/Trigger-Netz)</option>
         </select>
       </label>
       <label style="font-size:0.85rem; color:var(--muted);">Dichte:
@@ -697,24 +707,74 @@
     }
     window.setEspNodesEngine = setEspNodesEngine;
 
+    let macroOverrideActive = false;
+    let macroOverrideVal = 0;
+
+    function applyLocalMacroState(val, active) {
+      macroOverrideActive = !!active;
+      macroOverrideVal = active ? Math.max(-1, Math.min(1, Number(val) || 0)) : 0;
+      if (latestStatus && typeof latestStatus === 'object') {
+        latestStatus.macro_mod = active ? macroOverrideVal : 0;
+        latestStatus.macro_override = active;
+      }
+      const inp = document.getElementById('overviewMacroInput');
+      if (inp && document.activeElement !== inp) {
+        inp.value = macroOverrideVal.toFixed(3);
+      }
+    }
+
     async function setMacroOverride(val) {
-      const num = parseFloat(val);
+      const num = parseFloat(String(val).replace(',', '.'));
       if (!Number.isFinite(num)) return;
-      await fetch('/api/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ macro_mod: Math.max(-1, Math.min(1, num)) })
-      });
+      const clamped = Math.max(-1, Math.min(1, num));
+      applyLocalMacroState(clamped, true);
+      try {
+        await fetch('/api/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            macro_mod: clamped,
+            macro_override: true,
+            macro_enabled: true
+          })
+        });
+      } catch (_) {}
       if (typeof refresh === 'function') await refresh();
+      applyLocalMacroState(clamped, true);
     }
     window.setMacroOverride = setMacroOverride;
 
+    async function disableMacroOverride() {
+      applyLocalMacroState(0, true);
+      try {
+        await fetch('/api/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            macro_mod: 0,
+            macro_override: true,
+            macro_enabled: false
+          })
+        });
+      } catch (_) {}
+      if (typeof refresh === 'function') await refresh();
+      applyLocalMacroState(0, true);
+    }
+    window.disableMacroOverride = disableMacroOverride;
+
     async function clearMacroOverride() {
-      await fetch('/api/control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clear_macro_override: true })
-      });
+      applyLocalMacroState(0, false);
+      try {
+        await fetch('/api/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            clear_macro_override: true,
+            macro_override: false,
+            macro_enabled: true
+          })
+        });
+      } catch (_) {}
       if (typeof refresh === 'function') await refresh();
     }
     window.clearMacroOverride = clearMacroOverride;
@@ -729,6 +789,9 @@
         const activeCables = cables.filter(c => c && c.enabled !== false).length;
         const espCount = Object.entries(nodes).filter(([nid, n]) => typeof isEspAudioNode === 'function' && isEspAudioNode(n.role, nid)).length;
         const piCount = Object.keys(nodes).length - espCount;
+        if (macroOverrideActive) {
+          st.macro_mod = macroOverrideVal;
+        }
         const macroVal = Number(st.macro_mod || 0).toFixed(3);
         const phaseTxt = String(st.phase || 'ruhig').toUpperCase();
 
@@ -800,8 +863,9 @@
               </span>
             </div>
             <div class="mod-pill-actions">
-              <input id="overviewMacroInput" type="number" step="0.05" min="-1" max="1" value="${macroVal}" style="width:76px;" />
+              <input id="overviewMacroInput" type="number" step="0.05" min="-1" max="1" value="${macroVal}" style="width:76px;" onkeydown="if(event.key==='Enter'){window.setMacroOverride(this.value);}" />
               <button type="button" class="secondary" onclick="window.setMacroOverride(document.getElementById('overviewMacroInput').value)">Setzen</button>
+              <button type="button" class="secondary" onclick="window.disableMacroOverride()">Aus (0)</button>
               <button type="button" class="secondary" onclick="window.clearMacroOverride()">Auto</button>
             </div>
           </div>
@@ -838,7 +902,7 @@
     let vuBufL = null;
     let vuBufR = null;
     let masterBoost = 1.45;
-    let autoNormEnabled = true;
+    let autoNormEnabled = false;
     let autoNormGain = 1.0;
     let peakHoldL = 0;
     let peakHoldR = 0;
@@ -1284,7 +1348,7 @@
         return;
       }
       const targetPeak = 0.45;
-      const desired = Math.max(1.0, Math.min(12.0, targetPeak / peakMax));
+      const desired = Math.max(0.5, Math.min(2.0, targetPeak / peakMax));
       const tau = desired < autoNormGain ? 0.14 : 0.6;
       autoNormGain += (desired - autoNormGain) * (1.0 - Math.exp(-dtSec / tau));
     }
@@ -1926,14 +1990,295 @@
         { key: 'GUST_IMP', label: 'GUST_IMP', unit: 'GUST', action: true }
       ],
       mandel_orbit: [
-        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',  min: 65, max: 440, step: 2, def: 130 },
-        { key: 'ORBIT_SPD',  label: 'ORBIT_SPD',  unit: '%',   min: 0,  max: 100, step: 2, def: 52 },
-        { key: 'C_SPACE',    label: 'C_SPACE',    unit: '%',   min: 0,  max: 100, step: 2, def: 62 },
-        { key: 'FRACT_HARM', label: 'FRACT_HARM', unit: '%',   min: 0,  max: 100, step: 2, def: 68 },
-        { key: 'SPACE',      label: 'SPACE',      unit: '%',   min: 0,  max: 100, step: 2, def: 72 },
-        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',   min: 0,  max: 100, step: 2, def: 86 },
-        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',   min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',    min: 65, max: 440, step: 2, def: 130 },
+        { key: 'ORBIT_SPD',  label: 'ORBIT_SPD',  unit: '%',     min: 0,  max: 100, step: 2, def: 52 },
+        { key: 'C_SPACE',    label: 'C_SPACE',    unit: '%',     min: 0,  max: 100, step: 2, def: 62 },
+        { key: 'FRACT_HARM', label: 'FRACT_HARM', unit: '%',     min: 0,  max: 100, step: 2, def: 68 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',     min: 0,  max: 100, step: 2, def: 86 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
         { key: 'ORBIT_TRG',  label: 'ORBIT_TRG',  unit: 'ORBIT', action: true }
+      ],
+      biorhythm: [
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',   min: 36,  max: 240,  step: 2,  def: 88 },
+        { key: 'BREATH_RT',  label: 'BREATH_RT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'PULSE_RT',   label: 'PULSE_RT',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'CELL_FUSE',  label: 'CELL_FUSE',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 65 },
+        { key: 'DRIFT_MIX',  label: 'DRIFT_MIX',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 60 },
+        { key: 'SUB_DEPTH',  label: 'SUB_DEPTH',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'FLUID_FLOW', label: 'FLUID_FLOW', unit: '%',    min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'CHAMBER_LP', label: 'CHAMBER_LP', unit: 'Hz',   min: 180, max: 1800, step: 20, def: 740 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 82 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'FEEDBACK',   label: 'FEEDBACK',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 40 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 76 },
+        { key: 'CELL_STIR',  label: 'CELL_STIR',  unit: 'STIR', action: true }
+      ],
+      bird: [
+        { key: 'WILDNESS',   label: 'WILDNESS',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 76 },
+        { key: 'PACE',       label: 'PACE',       unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'SPACE_T',    label: 'SPACE_T',    unit: 's',  min: 1,   max: 20,   step: 1,  def: 3 },
+        { key: 'LOW_PITCH',  label: 'LOW_PITCH',  unit: 'Hz', min: 320, max: 1200, step: 20, def: 540 },
+        { key: 'HIGH_PITCH', label: 'HIGH_PITCH', unit: 'Hz', min: 900, max: 3000, step: 50, def: 2400 },
+        { key: 'ROOM_SIZE',  label: 'ROOM_SIZE',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'DEPTH_EXT',  label: 'DEPTH_EXT',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 94 },
+        { key: 'SYRINX_NL',  label: 'SYRINX_NL',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 24 },
+        { key: 'FORMANT',    label: 'FORMANT',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 68 },
+        { key: 'WARMTH',     label: 'WARMTH',     unit: '%',  min: 10,  max: 100,  step: 2,  def: 64 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 65 },
+        { key: 'CHIRP_NOW',  label: 'CHIRP_NOW',  unit: 'TRG', action: true }
+      ],
+      botanica: [
+        { key: 'ROOT_HZ',    label: 'ROOT_HZ',    unit: 'Hz',    min: 55,  max: 520,  step: 5, def: 165 },
+        { key: 'SLOW_RHYTH', label: 'SLOW_RHYTH', unit: '%',     min: 0,   max: 100,  step: 2, def: 62 },
+        { key: 'FAST_RHYTH', label: 'FAST_RHYTH', unit: '%',     min: 0,   max: 100,  step: 2, def: 48 },
+        { key: 'FLORA_VAR',  label: 'FLORA_VAR',  unit: '%',     min: 0,   max: 100,  step: 2, def: 72 },
+        { key: 'MYCEL_CPL',  label: 'MYCEL_CPL',  unit: '%',     min: 0,   max: 100,  step: 2, def: 64 },
+        { key: 'SAP_FLOW',   label: 'SAP_FLOW',   unit: '%',     min: 0,   max: 100,  step: 2, def: 44 },
+        { key: 'CREAK_SOFT', label: 'CREAK_SOFT', unit: '%',     min: 0,   max: 100,  step: 2, def: 28 },
+        { key: 'CANOPY_LP',  label: 'CANOPY_LP',  unit: 'Hz',    min: 320, max: 3200, step: 20, def: 1480 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',     min: 0,   max: 100,  step: 2, def: 86 },
+        { key: 'ROOM_SPACE', label: 'ROOM_SPACE', unit: '%',     min: 0,   max: 100,  step: 2, def: 68 },
+        { key: 'REVERB_FB',  label: 'REVERB_FB',  unit: '%',     min: 0,   max: 100,  step: 2, def: 46 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',     min: 0,   max: 100,  step: 2, def: 72 },
+        { key: 'SPORE_TRG',  label: 'SPORE_TRG',  unit: 'SPORE', action: true }
+      ],
+      cantor_gitter: [
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',   min: 45,  max: 600,  step: 2,  def: 146 },
+        { key: 'GRID_HZ',    label: 'GRID_HZ',    unit: 'Hz',   min: 0.5, max: 20,   step: 0.5,def: 4 },
+        { key: 'DEPTH',      label: 'DEPTH',      unit: '1..4', min: 1,   max: 4,    step: 1,  def: 4 },
+        { key: 'TIME_SCALE', label: 'TIME_SCALE', unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'DRIFT_MIX',  label: 'DRIFT_MIX',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 68 },
+        { key: 'GAP_CARVE',  label: 'GAP_CARVE',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 64 },
+        { key: 'TONE_LP',    label: 'TONE_LP',    unit: 'Hz',   min: 280, max: 3600, step: 20, def: 1650 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 92 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 80 },
+        { key: 'DEEP_TAIL',  label: 'DEEP_TAIL',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 74 },
+        { key: 'ECHO_FB',    label: 'ECHO_FB',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 54 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 74 },
+        { key: 'SPLIT_TRG',  label: 'SPLIT_TRG',  unit: 'SPLIT',action: true }
+      ],
+      chaos_lab: [
+        { key: 'ATTRACT',   label: 'ATTRACT',   unit: '0..2', min: 0,  max: 2,   step: 1, def: 0 },
+        { key: 'NOISE_TP',  label: 'NOISE_TP',  unit: '0..3', min: 0,  max: 3,   step: 1, def: 0 },
+        { key: 'CHAOS_RT',  label: 'CHAOS_RT',  unit: '%',    min: 0,  max: 100, step: 2, def: 48 },
+        { key: 'NOISE_LV',  label: 'NOISE_LV',  unit: '%',    min: 0,  max: 100, step: 2, def: 42 },
+        { key: 'FOLD_DRV',  label: 'FOLD_DRV',  unit: '%',    min: 0,  max: 100, step: 2, def: 38 },
+        { key: 'CUTOFF',    label: 'CUTOFF',    unit: '%',    min: 0,  max: 100, step: 2, def: 58 },
+        { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',   min: 28, max: 440, step: 2, def: 95 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,  max: 100, step: 2, def: 64 },
+        { key: 'DEEP_ROOM', label: 'DEEP_ROOM', unit: '%',    min: 0,  max: 100, step: 2, def: 56 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,  max: 100, step: 2, def: 84 },
+        { key: 'DRIFT_SLW', label: 'DRIFT_SLW', unit: '%',    min: 0,  max: 100, step: 2, def: 62 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,  max: 100, step: 2, def: 65 },
+        { key: 'BURST',     label: 'BURST',     unit: 'BURST',action: true }
+      ],
+      chrono_drift: [
+        { key: 'TEMPO_HZ',  label: 'TEMPO_HZ',  unit: 'Hz',   min: 0.5, max: 16,  step: 0.5, def: 4 },
+        { key: 'DRIFT_AMT', label: 'DRIFT_AMT', unit: '%',    min: 0,   max: 100, step: 2,   def: 38 },
+        { key: 'PULL_LOCK', label: 'PULL_LOCK', unit: '%',    min: 0,   max: 100, step: 2,   def: 45 },
+        { key: 'TONE_HZ',   label: 'TONE_HZ',   unit: 'Hz',   min: 65,  max: 640, step: 4,   def: 220 },
+        { key: 'DECAY_MS',  label: 'DECAY_MS',  unit: 'ms',   min: 20,  max: 450, step: 10,  def: 95 },
+        { key: 'TONE_LP',   label: 'TONE_LP',   unit: 'Hz',   min: 350, max: 4200,step: 50,  def: 2200 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,   max: 100, step: 2,   def: 66 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,   max: 100, step: 2,   def: 84 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,   max: 100, step: 2,   def: 72 },
+        { key: 'SYNC_TRG',  label: 'SYNC_TRG',  unit: 'SYNC', action: true }
+      ],
+      cymatics: [
+        { key: 'HIT_X',     label: 'HIT_X',     unit: '%',     min: 5,  max: 95,  step: 2, def: 35 },
+        { key: 'HIT_Y',     label: 'HIT_Y',     unit: '%',     min: 5,  max: 95,  step: 2, def: 40 },
+        { key: 'SCAN_SPD',  label: 'SCAN_SPD',  unit: '%',     min: 0,  max: 100, step: 2, def: 52 },
+        { key: 'SCAN_DEP',  label: 'SCAN_DEP',  unit: '%',     min: 0,  max: 100, step: 2, def: 85 },
+        { key: 'STIFF',     label: 'STIFF',     unit: '%',     min: 5,  max: 95,  step: 2, def: 64 },
+        { key: 'DECAY',     label: 'DECAY',     unit: '%',     min: 5,  max: 99,  step: 2, def: 84 },
+        { key: 'PITCH',     label: 'PITCH',     unit: 'Hz',    min: 40, max: 440, step: 2, def: 105 },
+        { key: 'STRIKE_R',  label: 'STRIKE_R',  unit: '%',     min: 0,  max: 100, step: 2, def: 50 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,  max: 100, step: 2, def: 82 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',     min: 0,  max: 100, step: 2, def: 52 },
+        { key: 'DEEP_ROOM', label: 'DEEP_ROOM', unit: '%',     min: 0,  max: 100, step: 2, def: 48 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,  max: 100, step: 2, def: 65 },
+        { key: 'STRIKE',    label: 'STRIKE',    unit: 'STRIKE',action: true }
+      ],
+      diffus_kammer: [
+        { key: 'DAMP_HZ',   label: 'DAMP_HZ',   unit: 'Hz',   min: 300, max: 4400, step: 30, def: 1650 },
+        { key: 'DIFFUSE',   label: 'DIFFUSE',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 68 },
+        { key: 'DRIFT_RT',  label: 'DRIFT_RT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 36 },
+        { key: 'EXCITE_AM', label: 'EXCITE_AM', unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 74 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 88 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'PING_TRG',  label: 'PING_TRG',  unit: 'PING', action: true }
+      ],
+      electronic: [
+        { key: 'TEMPO',    label: 'TEMPO',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'BASE_HZ',  label: 'BASE_HZ',  unit: 'Hz', min: 55,  max: 440,  step: 5,  def: 110 },
+        { key: 'CUTOFF',   label: 'CUTOFF',   unit: 'Hz', min: 200, max: 4200, step: 50, def: 1400 },
+        { key: 'DECAY',    label: 'DECAY',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',  min: 0,   max: 100,  step: 2,  def: 65 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'STEP_TRG', label: 'STEP_TRG', unit: 'STEP', action: true }
+      ],
+      elektro_statik: [
+        { key: 'CHARGE_RT',  label: 'CHARGE_RT',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'CORONA_HZ',  label: 'CORONA_HZ',  unit: 'Hz', min: 80,  max: 1400, step: 10, def: 520 },
+        { key: 'SPARK_DENS', label: 'SPARK_DENS', unit: '%',  min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'HUM_AMT',    label: 'HUM_AMT',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 35 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 78 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'ARC_TRG',    label: 'ARC_TRG',    unit: 'ARC', action: true }
+      ],
+      ferrofluid: [
+        { key: 'FIELD_HZ',   label: 'FIELD_HZ',   unit: 'Hz', min: 35,  max: 1800, step: 10, def: 240 },
+        { key: 'SPIKE_DENS', label: 'SPIKE_DENS', unit: '%',  min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'VISCOSITY',  label: 'VISCOSITY',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 54 },
+        { key: 'FLUX_MOD',   label: 'FLUX_MOD',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 64 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 82 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'FLUX_TRG',   label: 'FLUX_TRG',   unit: 'FLUX', action: true }
+      ],
+      glacier: [
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',    min: 80,  max: 660,  step: 2,  def: 196 },
+        { key: 'DRIFT',      label: 'DRIFT',      unit: '%',     min: 0,   max: 100,  step: 2,  def: 40 },
+        { key: 'SHIMMER',    label: 'SHIMMER',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'CRACK_AMT',  label: 'CRACK_AMT',  unit: '%',     min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'CALVE_AMT',  label: 'CALVE_AMT',  unit: '%',     min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'FROST_HZ',   label: 'FROST_HZ',   unit: 'Hz',    min: 350, max: 6400, step: 25, def: 2400 },
+        { key: 'ECHO_DECAY', label: 'ECHO_DECAY', unit: '%',     min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'CHAOS_RATE', label: 'CHAOS_RATE', unit: '%',     min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',     min: 0,   max: 100,  step: 2,  def: 68 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',     min: 0,   max: 100,  step: 2,  def: 85 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',     min: 0,   max: 100,  step: 2,  def: 70 },
+        { key: 'CRACK_IMP',  label: 'CRACK_IMP',  unit: 'CRACK', action: true }
+      ],
+      glitch: [
+        { key: 'PITCH',    label: 'PITCH',    unit: 'Hz',    min: 35, max: 900,  step: 5, def: 145 },
+        { key: 'CHAOS',    label: 'CHAOS',    unit: '%',     min: 0,  max: 100,  step: 2, def: 45 },
+        { key: 'ENTANGLE', label: 'ENTANGLE', unit: '%',     min: 0,  max: 100,  step: 2, def: 50 },
+        { key: 'GLITCH',   label: 'GLITCH',   unit: '%',     min: 0,  max: 100,  step: 2, def: 38 },
+        { key: 'RATE',     label: 'RATE',     unit: '%',     min: 0,  max: 100,  step: 2, def: 42 },
+        { key: 'TONE',     label: 'TONE',     unit: '%',     min: 0,  max: 100,  step: 2, def: 58 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,  max: 100,  step: 2, def: 48 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,  max: 100,  step: 2, def: 65 },
+        { key: 'CLK_STEP', label: 'CLK_STEP', unit: 'STEP',  min: 0,  max: 1,    step: 1, def: 1 },
+        { key: 'SEED',     label: 'SEED',     unit: 'SEED',  min: 1,  max: 9999, step: 1, def: 137 },
+        { key: 'PULSE',    label: 'PULSE',    unit: 'PULSE', action: true }
+      ],
+      hydro_akustik: [
+        { key: 'FLOW_HZ',   label: 'FLOW_HZ',   unit: 'Hz',    min: 40,  max: 260,  step: 2,  def: 82 },
+        { key: 'CAVIT_AMT', label: 'CAVIT_AMT', unit: '%',     min: 0,   max: 100,  step: 2,  def: 64 },
+        { key: 'VORTEX_RT', label: 'VORTEX_RT', unit: '%',     min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'PIPE_LP',   label: 'PIPE_LP',   unit: 'Hz',    min: 250, max: 3800, step: 40, def: 1650 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,   max: 100,  step: 2,  def: 86 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'SURGE_TRG', label: 'SURGE_TRG', unit: 'SURGE', action: true }
+      ],
+      jungle: [
+        { key: 'RATE',     label: 'RATE',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'CHIRP',    label: 'CHIRP',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'PITCH_HZ', label: 'PITCH_HZ', unit: 'Hz',    min: 250, max: 2800, step: 25, def: 1100 },
+        { key: 'HUMIDITY', label: 'HUMIDITY', unit: '%',     min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',     min: 0,   max: 100,  step: 2,  def: 80 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'PULSE_TRG',label: 'PULSE_TRG',unit: 'PULSE', action: true }
+      ],
+      kaskaden_impuls: [
+        { key: 'FEED_CHAOS',  label: 'FEED_CHAOS',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 56 },
+        { key: 'POP_PITCH',   label: 'POP_PITCH',   unit: 'Hz',   min: 180, max: 2800, step: 20, def: 820 },
+        { key: 'NOISE_BURST', label: 'NOISE_BURST', unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'DECAY_RT',    label: 'DECAY_RT',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 54 },
+        { key: 'SPACE',       label: 'SPACE',       unit: '%',    min: 0,   max: 100,  step: 2,  def: 68 },
+        { key: 'STEREO_W',    label: 'STEREO_W',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 86 },
+        { key: 'LEVEL',       label: 'LEVEL',       unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'AVALANCHE',   label: 'AVALANCHE',   unit: 'AVAL', action: true }
+      ],
+      koch_kante: [
+        { key: 'BASE_HZ',  label: 'BASE_HZ',  unit: 'Hz',   min: 65, max: 440, step: 2, def: 130 },
+        { key: 'STAGES',   label: 'STAGES',   unit: '1..4', min: 1,  max: 4,   step: 1, def: 3 },
+        { key: 'EDGE_AMT', label: 'EDGE_AMT', unit: '%',    min: 0,  max: 100, step: 2, def: 56 },
+        { key: 'DRIFT_RT', label: 'DRIFT_RT', unit: '%',    min: 0,  max: 100, step: 2, def: 35 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,  max: 100, step: 2, def: 62 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',    min: 0,  max: 100, step: 2, def: 78 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'FOLD_TRG', label: 'FOLD_TRG', unit: 'FOLD', action: true }
+      ],
+      kryo_glas: [
+        { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',    min: 120, max: 880, step: 4, def: 310 },
+        { key: 'STRESS_RT', label: 'STRESS_RT', unit: '%',     min: 0,   max: 100, step: 2, def: 56 },
+        { key: 'SHARD_AMT', label: 'SHARD_AMT', unit: '%',     min: 0,   max: 100, step: 2, def: 62 },
+        { key: 'RING_DEC',  label: 'RING_DEC',  unit: '%',     min: 0,   max: 100, step: 2, def: 68 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',     min: 0,   max: 100, step: 2, def: 74 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,   max: 100, step: 2, def: 88 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,   max: 100, step: 2, def: 72 },
+        { key: 'CRACK_TRG', label: 'CRACK_TRG', unit: 'CRACK', action: true }
+      ],
+      lorenz_rauschen: [
+        { key: 'CHAOS_SPD', label: 'CHAOS_SPD', unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'NOISE_AMT', label: 'NOISE_AMT', unit: '%',    min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'FILTER_HZ', label: 'FILTER_HZ', unit: 'Hz',   min: 220, max: 4200, step: 30, def: 1450 },
+        { key: 'RHO_DRIFT', label: 'RHO_DRIFT', unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 66 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 84 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'KICK_TRG',  label: 'KICK_TRG',  unit: 'KICK', action: true }
+      ],
+      magma: [
+        { key: 'LAVA_SPD', label: 'LAVA_SPD', unit: '%',    min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'CRACKLE',  label: 'CRACKLE',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'PLASMA',   label: 'PLASMA',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 40 },
+        { key: 'HEAT_LP',  label: 'HEAT_LP',  unit: 'Hz',   min: 160, max: 3200, step: 30, def: 950 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',    min: 0,   max: 100,  step: 2,  def: 75 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'ERUPT',    label: 'ERUPT',    unit: 'ERUPT',action: true }
+      ],
+      magnetband: [
+        { key: 'TONE_HZ',   label: 'TONE_HZ',   unit: 'Hz',    min: 65,  max: 440,  step: 2,  def: 130 },
+        { key: 'WOW_FLT',   label: 'WOW_FLT',   unit: '%',     min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'SAT_DRIVE', label: 'SAT_DRIVE', unit: '%',     min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'HISS_LP',   label: 'HISS_LP',   unit: 'Hz',    min: 400, max: 4200, step: 50, def: 2100 },
+        { key: 'LOOP_SP',   label: 'LOOP_SP',   unit: '%',     min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,   max: 100,  step: 2,  def: 75 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'SPLICE',    label: 'SPLICE',    unit: 'SPLICE',action: true }
+      ],
+      mechanica: [
+        { key: 'TICK_BPM',  label: 'TICK_BPM',  unit: '%',     min: 0,  max: 100, step: 2, def: 50 },
+        { key: 'BOUNCE',    label: 'BOUNCE',    unit: '%',     min: 0,  max: 100, step: 2, def: 55 },
+        { key: 'GEAR_HZ',   label: 'GEAR_HZ',   unit: 'Hz',    min: 45, max: 360, step: 5, def: 110 },
+        { key: 'STEAM',     label: 'STEAM',     unit: '%',     min: 0,  max: 100, step: 2, def: 35 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',     min: 0,  max: 100, step: 2, def: 48 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,  max: 100, step: 2, def: 75 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'RELAY_TRG', label: 'RELAY_TRG', unit: 'RELAY', action: true }
+      ],
+      membran_feld: [
+        { key: 'BASE_HZ',  label: 'BASE_HZ',  unit: 'Hz',    min: 45, max: 660, step: 2, def: 110 },
+        { key: 'TENSION',  label: 'TENSION',  unit: '%',     min: 0,  max: 100, step: 2, def: 58 },
+        { key: 'DAMPING',  label: 'DAMPING',  unit: '%',     min: 0,  max: 100, step: 2, def: 46 },
+        { key: 'IMPULSE',  label: 'IMPULSE',  unit: '%',     min: 0,  max: 100, step: 2, def: 64 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,  max: 100, step: 2, def: 60 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',     min: 0,  max: 100, step: 2, def: 82 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'STRIKE',   label: 'STRIKE',   unit: 'STRIKE',action: true }
+      ],
+      spacedrone: [
+        { key: 'DRONE',    label: 'DRONE',    unit: '%',    min: 0,   max: 100, step: 2, def: 58 },
+        { key: 'DETUNE',   label: 'DETUNE',   unit: '%',    min: 0,   max: 100, step: 2, def: 42 },
+        { key: 'SUB',      label: 'SUB',      unit: '%',    min: 0,   max: 100, step: 2, def: 50 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,   max: 100, step: 2, def: 62 },
+        { key: 'SWEEP',    label: 'SWEEP',    unit: '%',    min: 0,   max: 100, step: 2, def: 46 },
+        { key: 'ROOT',     label: 'ROOT',     unit: 'st',   min: -12, max: 12,  step: 1, def: 0 },
+        { key: 'STEREO',   label: 'STEREO',   unit: '%',    min: 0,   max: 100, step: 2, def: 70 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,   max: 100, step: 2, def: 65 },
+        { key: 'CLK_STEP', label: 'CLK_STEP', unit: '',     min: 0,   max: 1,   step: 1, def: 1 },
+        { key: 'PULSE',    label: 'PULSE',    unit: 'PULSE',action: true }
       ],
       aether: [
         { key: 'AURORA_HZ', label: 'AURORA_HZ', unit: 'Hz', min: 90, max: 520, step: 2, def: 174 },

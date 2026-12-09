@@ -532,6 +532,166 @@ class PiModule:
                     if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
                         added += 1
 
+            elif mode == "ring_chain":
+                order = list(node_ids)
+                n = len(order)
+                steps = max(n, int(round(n * 1.4 * mult)))
+                for idx in range(steps):
+                    src = order[idx % n]
+                    dst = order[(idx + 1) % n]
+                    src_p, dst_p = self._pick_ports_for_pair(src, dst)
+                    gain = self._rng.uniform(0.35, 0.85) * (1.0 if idx % 3 != 2 else -0.65)
+                    delay = 1 + (idx % 6)
+                    if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
+                        added += 1
+
+            elif mode == "star_hub":
+                hub = pi_nodes[0] if pi_nodes else node_ids[0]
+                count = 0
+                limit = max(1, int(round((len(node_ids) - 1) * 1.6 * mult)))
+                for idx, dst in enumerate(node_ids):
+                    if dst == hub:
+                        continue
+                    src_p, dst_p = self._pick_ports_for_pair(hub, dst)
+                    if self._try_append_cable(existing_pairs, hub, src_p, dst, dst_p, self._rng.uniform(0.45, 0.90), 1 + (idx % 4)):
+                        added += 1
+                        count += 1
+                    if count < limit and idx % 2 == 0:
+                        r_src_p, r_dst_p = self._pick_ports_for_pair(dst, hub)
+                        if self._try_append_cable(existing_pairs, dst, r_src_p, hub, r_dst_p, self._rng.uniform(0.20, 0.55), 2 + (idx % 5)):
+                            added += 1
+                            count += 1
+
+            elif mode == "bi_reciprocal":
+                n = len(node_ids)
+                pairs = max(1, int(round((n // 2) * 1.5 * mult)))
+                for i in range(0, n - 1, 2):
+                    a, b = node_ids[i], node_ids[i + 1]
+                    p_ab_s, p_ab_d = self._pick_ports_for_pair(a, b)
+                    p_ba_s, p_ba_d = self._pick_ports_for_pair(b, a)
+                    g1 = self._rng.uniform(0.35, 0.78)
+                    g2 = self._rng.uniform(-0.65, 0.72)
+                    if self._try_append_cable(existing_pairs, a, p_ab_s, b, p_ab_d, g1, 1 + (i % 4)):
+                        added += 1
+                    if added < pairs * 2 and self._try_append_cable(existing_pairs, b, p_ba_s, a, p_ba_d, g2, 2 + (i % 4)):
+                        added += 1
+
+            elif mode == "harmonic_tree":
+                n = len(node_ids)
+                max_edges = max(1, int(round((n - 1) * 1.4 * mult)))
+                for i in range(n):
+                    if added >= max_edges:
+                        break
+                    depth = (i + 1).bit_length() - 1
+                    scale = max(0.35, 1.0 - 0.16 * depth)
+                    for child_idx in (2 * i + 1, 2 * i + 2):
+                        if child_idx < n and added < max_edges:
+                            src_p, dst_p = self._pick_ports_for_pair(node_ids[i], node_ids[child_idx])
+                            gain = self._rng.uniform(0.35, 0.85) * scale
+                            delay = 1 + depth + (child_idx % 3)
+                            if self._try_append_cable(existing_pairs, node_ids[i], src_p, node_ids[child_idx], dst_p, gain, delay):
+                                added += 1
+
+            elif mode == "energy_gradient":
+                def _energy_of(nid: str) -> float:
+                    nd = self.net.nodes.get(nid)
+                    val = getattr(nd, "mean_energy", None)
+                    if val is None:
+                        val = getattr(nd, "energy", 0.5)
+                    try:
+                        return float(val)
+                    except (TypeError, ValueError):
+                        return 0.5
+                ranked = sorted(node_ids, key=_energy_of, reverse=True)
+                target_count = max(1, int(round((len(ranked) - 1) * 1.4 * mult)))
+                for i in range(len(ranked) - 1):
+                    if added >= target_count:
+                        break
+                    src, dst = ranked[i], ranked[i + 1]
+                    diff = min(1.0, max(0.2, abs(_energy_of(src) - _energy_of(dst)) + 0.3))
+                    src_p, dst_p = self._pick_ports_for_pair(src, dst)
+                    if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, 0.65 * diff, 1 + (i % 5)):
+                        added += 1
+
+            elif mode == "phase_quadrature":
+                n = len(node_ids)
+                target_count = max(2, int(round(n * 1.6 * mult)))
+                for idx in range(target_count):
+                    src = node_ids[idx % n]
+                    dst = node_ids[(idx + 2) % n]
+                    if src == dst:
+                        continue
+                    src_p, dst_p = self._pick_ports_for_pair(src, dst)
+                    gain = self._rng.uniform(-0.75, 0.75)
+                    delay = 2 + (idx % 7)
+                    if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
+                        added += 1
+
+            elif mode == "fibonacci_graph":
+                fib = [1, 2, 3, 5, 8, 13]
+                n = len(node_ids)
+                target_count = max(2, int(round(n * 1.5 * mult)))
+                for idx in range(target_count):
+                    step = fib[idx % len(fib)]
+                    src = node_ids[idx % n]
+                    dst = node_ids[(idx + step) % n]
+                    if src == dst:
+                        continue
+                    src_p, dst_p = self._pick_ports_for_pair(src, dst)
+                    gain = self._rng.uniform(-0.80, 0.85)
+                    delay = 1 + (step % 9)
+                    if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
+                        added += 1
+
+            elif mode == "sparse_drift":
+                n = len(node_ids)
+                stride = max(1, int(round(2.5 / mult)))
+                for i in range(0, n, stride):
+                    src = node_ids[i]
+                    dst = node_ids[(i + 1) % n]
+                    if src == dst:
+                        continue
+                    src_p, dst_p = self._pick_ports_for_pair(src, dst)
+                    gain = self._rng.uniform(-0.42, 0.48)
+                    delay = self._rng.randint(4, 14)
+                    if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
+                        added += 1
+
+            elif mode == "cross_matrix":
+                n = len(node_ids)
+                mid = max(1, n // 2)
+                group_a = node_ids[:mid]
+                group_b = node_ids[mid:] if mid < n else node_ids[:1]
+                target_count = max(2, int(round(n * 1.8 * mult)))
+                for idx in range(target_count):
+                    if idx % 2 == 0:
+                        src = self._rng.choice(group_a)
+                        dst = self._rng.choice(group_b)
+                    else:
+                        src = self._rng.choice(group_b)
+                        dst = self._rng.choice(group_a)
+                    if src == dst:
+                        continue
+                    src_p, dst_p = self._pick_ports_for_pair(src, dst)
+                    gain = self._rng.uniform(-0.70, 0.70)
+                    delay = self._rng.randint(2, 10)
+                    if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
+                        added += 1
+
+            elif mode == "gate_web":
+                n = len(node_ids)
+                target_count = max(2, int(round(n * 1.5 * mult)))
+                for idx in range(target_count):
+                    src = node_ids[idx % n]
+                    dst = node_ids[(idx + 1) % n]
+                    if src == dst:
+                        continue
+                    src_p, dst_p = self._pick_ports_for_pair(src, dst, force_gate=True)
+                    gain = self._rng.uniform(0.45, 1.0)
+                    delay = 1 + (idx % 4)
+                    if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
+                        added += 1
+
             else:
                 mode = "random_mesh"
                 target_count = max(2, int(round(len(node_ids) * 2.0 * mult)))
