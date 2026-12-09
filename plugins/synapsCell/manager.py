@@ -5,19 +5,21 @@ from plugins.synapsCell.pi.pi_cell import SynapsPiCell
 
 
 class SynapsCellManager:
-    """Verwaltet virtuelle und physische Zellen (synapsESP, synapsPI) für synapsNeuro & synapsBrain."""
+    """Verwaltet virtuelle Simulator-Zellen (synapsESP, synapsPI) für synapsNeuro & synapsBrain."""
 
     def __init__(self) -> None:
         self.cells: dict[str, SynapsCell] = {}
 
     def register_default_cells(self) -> None:
-        esp = SynapsEspCell("synapsESP-1", transport="serial/lan")
-        pi = SynapsPiCell("synapsPI-1", transport="serial/cv")
-        self.cells[esp.cell_id] = esp
-        self.cells[pi.cell_id] = pi
+        # Keine Dummy-Zellen registrieren; Zellen werden aus aktiven Simulator-Nodes synchronisiert.
+        self.cells.clear()
 
     def sync_virtual_nodes(self, nodes: dict[str, Any], telemetry_rows: list[dict[str, Any]]) -> None:
         """Spiegelt virtuelle Nodes aus dem zentralen Simulator als Zellen und speist deren Live-Werte ein."""
+        active_ids = {str(nid) for nid in nodes.keys()}
+        for stale_id in [cid for cid in self.cells.keys() if cid not in active_ids]:
+            del self.cells[stale_id]
+
         t_by_id = {str(r.get("node_id")): r for r in telemetry_rows if r.get("node_id")}
         for nid, node in nodes.items():
             nid_str = str(nid)

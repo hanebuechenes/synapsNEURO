@@ -3188,11 +3188,12 @@ refreshSnaps();
     })();</script>
 
 <!-- SYNAPS_BRAIN_PANEL -->
-<div id="synaps-brain-panel" style="position:fixed;right:14px;bottom:14px;z-index:9999;width:310px;background:#11161d;color:#e6edf3;border:1px solid #2d3748;border-radius:8px;padding:10px 12px;font-family:monospace;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
+<div id="synaps-brain-panel" style="position:fixed;right:14px;bottom:14px;z-index:9999;width:370px;max-height:85vh;overflow:auto;background:#11161d;color:#e6edf3;border:1px solid #2d3748;border-radius:8px;padding:10px 12px;font-family:monospace;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
     <strong style="color:#7dd3fc;">synapsBrain</strong>
     <span id="sb-conn" style="color:#86efac;">●</span>
-  </div>
+  
+</div>
   <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
     <button type="button" onclick="sbSetGoal('balanced')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">balanced</button>
     <button type="button" onclick="sbSetGoal('drift')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">drift</button>
@@ -3204,6 +3205,64 @@ refreshSnaps();
     <button type="button" onclick="sbSetMode('co-pilot')" style="flex:1;padding:3px 6px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">co-pilot</button>
     <button type="button" onclick="sbSetMode('autonomous')" style="flex:1;padding:3px 6px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">autonomous</button>
   </div>
+  <!-- SYNAPS_BRAIN_CELLS_DELTAS_START -->
+<div id="synaps-brain-extra" style="clear:both;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.14);font-size:11px;line-height:1.4;">
+  <div style="font-weight:600;margin-bottom:4px;color:#93c5fd;">Virtuelle Zellen</div>
+  <div id="synaps-brain-cells-list" style="max-height:96px;overflow-y:auto;padding-right:4px;font-family:monospace;white-space:nowrap;">Lade Zellen...</div>
+  <div style="font-weight:600;margin-top:7px;margin-bottom:3px;color:#93c5fd;">Brain-Deltas</div>
+  <div id="synaps-brain-deltas-list" style="max-height:88px;overflow-y:auto;padding-right:4px;font-family:monospace;white-space:nowrap;opacity:0.86;">Keine Deltas</div>
+</div>
+<script>
+(function() {
+  if (window.__synapsBrainCellsDeltasTimer) return;
+  async function refreshBrainExtras() {
+    try {
+      const [stRes, cellsRes] = await Promise.all([
+        fetch('/api/brain/status', { cache: 'no-store' }),
+        fetch('/api/brain/cells', { cache: 'no-store' })
+      ]);
+      const st = await stRes.json();
+      const cells = await cellsRes.json();
+
+      const cellsEl = document.getElementById('synaps-brain-cells-list');
+      if (cellsEl) {
+        const te = Array.isArray(cells.telemetry) ? cells.telemetry : [];
+        const caps = Array.isArray(cells.capabilities) ? cells.capabilities : [];
+        const capById = Object.fromEntries(caps.map(c => [c.cell_id, c]));
+        if (!te.length) {
+          cellsEl.textContent = 'Keine aktiven Zellen';
+        } else {
+          cellsEl.innerHTML = te.map(row => {
+            const cap = capById[row.node_id] || {};
+            const tr = cap.transport || 'sim';
+            const rms = Number(row.out_rms ?? 0).toFixed(3);
+            const sat = Number(row.saturation ?? 0).toFixed(3);
+            const act = Number(row.activity ?? 0).toFixed(2);
+            return `<div>${row.node_id} [${tr}] rms=${rms} sat=${sat} act=${act}</div>`;
+          }).join('');
+        }
+      }
+
+      const deltasEl = document.getElementById('synaps-brain-deltas-list');
+      if (deltasEl) {
+        const deltas = (st && st.bridge && st.bridge.edge_weight_deltas) ? st.bridge.edge_weight_deltas : {};
+        const entries = Object.entries(deltas);
+        if (!entries.length) {
+          deltasEl.textContent = 'Keine Deltas';
+        } else {
+          deltasEl.innerHTML = entries
+            .slice(0, 12)
+            .map(([k, v]) => `<div>${k}: ${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(4)}</div>`)
+            .join('');
+        }
+      }
+    } catch (_) {}
+  }
+  refreshBrainExtras();
+  window.__synapsBrainCellsDeltasTimer = setInterval(refreshBrainExtras, 1000);
+})();
+</script>
+<!-- SYNAPS_BRAIN_CELLS_DELTAS_END -->
   <div id="sb-metrics" style="line-height:1.45;color:#cbd5e1;white-space:pre-line;">Lade Status...</div>
 </div>
 <script>
