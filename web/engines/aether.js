@@ -353,10 +353,10 @@ export function createEngine({ audioCtx, out }) {
     const tapLL = Math.floor(clamp(sr * (0.42 + space * 0.75), 120, roomLen - 64));
     const tapLR = Math.floor(clamp(sr * (0.64 + space * 0.95), 120, roomLen - 64));
 
-    const fb = clamp(0.20 + space * 0.45, 0.0, 0.68);
-    const wet = clamp(0.18 + space * 0.48, 0.0, 0.68);
+    const fb = clamp(0.15 + space * 0.30, 0.0, 0.48);
+    const wet = clamp(0.15 + space * 0.35, 0.0, 0.50);
     const dry = 1.0 - 0.15 * wet;
-    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
+    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65 * 0.18;
 
     const gAur = spatial3DGains(aurAz, aurEl, aurDist, stereoW);
     const gWnd = spatial3DGains(wndAz, wndEl, wndDist, stereoW);
@@ -384,12 +384,12 @@ export function createEngine({ audioCtx, out }) {
       lpMid += cMid * (nRaw - lpMid);
       const midBand = (lpMid - lpSub1) * 2.9;
       lpMidPrev = midBand;
-      const wndSig = midBand * (0.45 + solarWnd * 1.45 + breathB * 0.35 + surgeEnv * 0.45);
+      const wndSig = midBand * (0.45 + solarWnd * 0.75 + breathB * 0.35 + surgeEnv * 0.45);
 
       // 3. Whistler & Shimmer
       lpHi += cHi * (nRaw - lpHi);
       const hiBand = (nRaw - lpHi) * 1.35 + (lpHi - lpMid) * 1.05;
-      const shimMod = (0.6 + 0.7 * breathA * breathB) * (whistler * 1.1 + shimmer * 1.1 + surgeEnv * 0.7);
+      const shimMod = (0.35 + 0.4 * breathA * breathB) * (whistler * 1.1 + shimmer * 1.1 + surgeEnv * 0.7);
       const shimSig = hiBand * shimMod * 0.85;
 
       const srcL = softClip(subSig * gAur.gL + wndSig * gWnd.gL + shimSig * gShim.gL, 0.90);

@@ -428,7 +428,7 @@
         <option value="Reservoir-Mod">Reservoir-Mod</option>
       </select>
     </label>
-    <label id="addEngineWrap">Engine:
+    <label id="addEngineWrap" style="display:inline-flex;">Engine:
       <select id="addEngine"></select>
     </label>
     <label>Units: <input id="addUnits" type="number" min="8" max="64" step="4" value="24" style="width:68px"/></label>
@@ -3243,7 +3243,23 @@
       return roleStr.includes('synth') || roleStr.includes('audio');
     }
 
-        function onAddRoleChange() {
+        
+    const ALL_AUDIO_ENGINES = ['aether', 'air', 'atomic', 'biolumineszenz', 'biorhythm', 'bird', 'botanica', 'cantor_gitter', 'chaos_lab', 'chrono_drift', 'cymatics', 'diffus_kammer', 'electronic', 'elektro_statik', 'ferrofluid', 'glacier', 'glitch', 'hydro_akustik', 'jungle', 'kaskaden_impuls', 'koch_kante', 'kryo_glas', 'lorenz_rauschen', 'magma', 'magnetband', 'mandel_orbit', 'mechanica', 'membran_feld', 'mycelium', 'phasor_field', 'pulsar', 'quantum_radio', 'resonator', 'schumann', 'solaris', 'spacedrone', 'spektral_streuung', 'stochastik_regen', 'subterranea', 'techno_drum', 'tectonic', 'tibetan_bowls', 'water', 'water_bach', 'water_meer', 'water_regen', 'water_tropfen', 'water_wasserfall', 'zeta'];
+    const ADD_ENGINE_STORAGE_KEY = 'synapsNeuro_addEngine_v1';
+    function populateAddEngineSelect() {
+      const sel = document.getElementById('addEngine');
+      if (!sel) return;
+      const saved = (() => { try { return localStorage.getItem(ADD_ENGINE_STORAGE_KEY) || ''; } catch (_) { return ''; } })();
+      const current = sel.value || saved || 'air';
+      sel.innerHTML = ALL_AUDIO_ENGINES.map((name) => `<option value="${name}">${name}</option>`).join('');
+      sel.value = ALL_AUDIO_ENGINES.includes(current) ? current : 'air';
+      sel.onchange = () => {
+        try { localStorage.setItem(ADD_ENGINE_STORAGE_KEY, sel.value); } catch (_) {}
+      };
+    }
+    populateAddEngineSelect();
+
+    function onAddRoleChange() {
       const role = document.getElementById('addRole').value;
       const wrap = document.getElementById('addEngineWrap');
       if (wrap) {
@@ -3251,6 +3267,7 @@
   }
   }
 
+    populateAddEngineSelect();
     onAddRoleChange();
 
     const MIXER_STORAGE_KEY = 'synapsNeuro_mixer_v1';
