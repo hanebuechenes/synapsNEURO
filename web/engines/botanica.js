@@ -1,27 +1,36 @@
 import { createCvShaper, createParamSmoother } from './cv_util.js';
 
-// Komplexe, organisch-botanische Engine: 12 gekoppelte Zellen, langsame & schnelle Rhythmen,
-// verschiedene Klangvarietäten (Holz/Wurzel/Halm/Saft), weiche Hüllkurven & tiefer Stereo-Raum
 const TWO_PI = Math.PI * 2;
-const NUM_CELLS = 12;
+const NUM_LEAF_VOICES = 8;
+const NUM_WOOD_VOICES = 6;
+const NUM_BUD_VOICES = 6;
+const NUM_MID_VOICES = 5;
+const NUM_LOW_VOICES = 4;
 
-// Botanische Skalen-Familien (pentatonisch, lydisch-natur, quart/quinte-weit)
-const BOTANIC_SCALES = [
-  [1.0, 1.122, 1.335, 1.498, 1.782, 2.0, 2.245],
-  [0.75, 1.0, 1.189, 1.498, 1.682, 2.0, 2.52],
-  [0.5, 1.0, 1.125, 1.333, 1.5, 1.875, 2.25],
-];
-
-// 0 = weiches Holz/Marimba, 1 = tiefe Wurzel/Swell, 2 = hohler Halm/Flöte, 3 = zarter Spross/Schwebung
-const VOICE_KINDS = [0, 1, 2, 3];
+// Harmonische Natur-Verhältnisse für tiefe Saftströme, Mitten-Resonanzen und Knospen
+const LOW_RATIOS = [0.5, 0.6667, 0.75, 1.0];
+const MID_RATIOS = [1.0, 1.25, 1.5, 1.6667, 2.0, 2.25];
+const BUD_RATIOS = [1.5, 2.0, 2.5, 3.0, 3.75, 4.0, 5.0];
 
 function clamp(v, lo, hi) {
   if (!Number.isFinite(v)) return lo;
   return v < lo ? lo : (v > hi ? hi : v);
 }
 
+function safe(v, fallback = 0) {
+  return Number.isFinite(v) ? v : fallback;
+}
+
 function lerp(a, b, t) {
   return a + (b - a) * t;
+}
+
+function rand01() {
+  return Math.random();
+}
+
+function randSigned() {
+  return Math.random() * 2.0 - 1.0;
 }
 
 function wrapTwoPi(a) {
@@ -31,421 +40,827 @@ function wrapTwoPi(a) {
   return x;
 }
 
-function softSat(x, lim = 0.82) {
-  if (!Number.isFinite(x)) return 0;
-  const ax = Math.abs(x);
-  const knee = lim * 0.65;
-  if (ax <= knee) return x;
-  const sign = x >= 0 ? 1 : -1;
-  const over = ax - knee;
-  const span = lim - knee;
-  return sign * (knee + span * (over / (over + span * 1.1)));
+function normKey(k) {
+  return String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-function numParam(params, key, min, max, fallback) {
-  if (!params || !(key in params)) return fallback;
-  const n = Number(params[key]);
+function resolveParamValue(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  const list = Array.isArray(keys) ? keys : [keys];
+  for (const k of list) {
+    if (k && Object.prototype.hasOwnProperty.call(params, k) && params[k] !== undefined && params[k] !== null && params[k] !== '') {
+      return params[k];
+    }
+  }
+  const map = {};
+  for (const [pk, pv] of Object.entries(params)) {
+    if (pv !== undefined && pv !== null && pv !== '') {
+      map[normKey(pk)] = pv;
+    }
+  }
+  for (const k of list) {
+    const nk = normKey(k);
+    if (nk && Object.prototype.hasOwnProperty.call(map, nk)) {
+      return map[nk];
+    }
+  }
+  return undefined;
+}
+
+function numParam(params, keys, min, max, fallback) {
+  const raw = resolveParamValue(params, keys);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return clamp(n, min, max);
 }
 
-function normParam(params, key, fallbackNorm) {
-  if (!params || !(key in params)) return fallbackNorm;
-  const n = Number(params[key]);
+function normParam(params, keys, fallbackNorm) {
+  const raw = resolveParamValue(params, keys);
+  if (raw === undefined) return fallbackNorm;
+  const n = Number(raw);
   if (!Number.isFinite(n)) return fallbackNorm;
-  return clamp(n / 100, 0, 1);
+  return clamp(n > 1.001 ? n / 100 : n, 0, 1);
 }
 
-function createBotanicCell(idx) {
-  const spread = -0.88 + (1.76 * idx) / (NUM_CELLS - 1);
+function extractBrainInfluence(params) {
+  const e = resolveParamValue(params, ['BRAIN_ENERGY', 'brain_energy', 'coherence']);
+  const t = resolveParamValue(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = resolveParamValue(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
   return {
-    idx,
-    kind: VOICE_KINDS[idx % VOICE_KINDS.length],
-    scaleIdx: idx % BOTANIC_SCALES.length,
-    pot: Math.random() * 0.5,
-    rateHz: 0.05 + (idx % 6) * 0.04,
-    phase: Math.random() * TWO_PI,
-    subPhase: Math.random() * TWO_PI,
-    vibPhase: Math.random() * TWO_PI,
-    freqHz: 165,
-    targetFreqHz: 165,
-    env: 0.0,
-    targetPeak: 0.14,
-    attackSec: 0.08,
-    releaseSec: 0.65,
-    ageSec: 10.0,
-    pan: spread,
-    targetPan: spread,
-    lp1: 0.0,
-    lp2: 0.0,
+    energy: e !== undefined ? normParam({ v: e }, 'v', 0.5) : 0.5,
+    tension: t !== undefined ? normParam({ v: t }, 'v', 0.35) : 0.35,
+    novelty: n !== undefined ? normParam({ v: n }, 'v', 0.45) : 0.45,
   };
 }
 
-export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
+function extractCvinSignal(payload, params) {
+  const rcv =
+    (payload && (payload.cvin ?? payload.cvIn)) ??
+    resolveParamValue(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) {
+    val = clamp(Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv, -1.5, 1.5);
+  } else if (typeof rcv === 'string' && rcv.trim()) {
+    const x = Number(rcv);
+    if (Number.isFinite(x)) val = clamp(Math.abs(x) > 1.5 ? x / 5.0 : x, -1.5, 1.5);
+  } else if (rcv && typeof rcv === 'object') {
+    val = clamp(Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0, -1.5, 1.5);
+  }
+
+  const rg = (payload && (payload.cvinGate ?? payload.cvInGate)) ?? resolveParamValue(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+  const gate =
+    typeof rg === 'boolean'
+      ? rg
+      : typeof rg === 'number'
+      ? rg > 0.5
+      : typeof rg === 'string'
+      ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase())
+      : Math.abs(val) > 0.85;
+
+  return { value: val, mag: clamp(Math.abs(val), 0, 1.5), gate };
+}
+
+function createLeafNoiseBuffer(audioCtx, seconds = 4.0) {
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+
   const sr = audioCtx.sampleRate || 48000;
-  const invSr = 1.0 / sr;
-  const shapeCv = createCvShaper({ slewSec: 0.25, depth: 0.55, maxLfoHz: 1.5 });
-  const noiseBuf = typeof makeNoiseBuffer === 'function' ? makeNoiseBuffer(audioCtx) : null;
+  const len = Math.max(1, Math.floor(sr * seconds));
+  const buf = audioCtx.createBuffer(1, len, sr);
+  const data = buf.getChannelData(0);
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    const white = randSigned();
+    lp = 0.78 * lp + 0.22 * white;
+    data[i] = clamp((white - lp * 0.72) * 0.95, -0.98, 0.98);
+  }
+  return buf;
+}
+
+export function createEngine({ audioCtx, out }) {
+  const hasStereo = typeof audioCtx.createStereoPanner === 'function';
+  const shapeCv = createCvShaper({ slewSec: 2.8, depth: 0.12, maxLfoHz: 0.09 });
 
   const smoother = createParamSmoother(
     {
-      rootHz: 165,
-      slowRhyth: 0.62,
-      fastRhyth: 0.48,
-      floraVar: 0.72,
-      mycelCpl: 0.64,
-      sapFlow: 0.44,
-      creakSoft: 0.28,
-      canopyLp: 1480,
-      stereoW: 0.86,
-      roomSpace: 0.68,
-      reverbFb: 0.46,
-      level: 0.72,
+      pulseRate: 0.48,
+      growth: 0.62,
+      leafRustle: 0.36,
+      woodCrack: 0.58,
+      space3d: 0.74,
+      warmth: 0.66,
+      stereoW: 0.96,
+      level: 0.78,
     },
-    0.10
+    0.20
   );
 
-  const bufSize = 1024;
-  const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
+  // Kräftigere Bus-Pegel für tiefe Saftströme, Mitten-Stängel, Holz/Äste, Knospen & Blätter
+  const lowBus = audioCtx.createGain();
+  lowBus.gain.value = 1.15;
 
-  // Langer Stereo-Raumpuffer (bis ~2.2s) für weiche Wald-/Gewächshaus-Räume
-  const roomCap = Math.max(16384, Math.floor(sr * 2.2));
-  const roomL = new Float32Array(roomCap);
-  const roomR = new Float32Array(roomCap);
-  let roomIdx = 0;
+  const midBus = audioCtx.createGain();
+  midBus.gain.value = 1.20;
 
-  let lpRoomL = 0;
-  let lpRoomR = 0;
-  let lpDeepL = 0;
-  let lpDeepR = 0;
-  let lpOutL = 0;
-  let lpOutR = 0;
+  const leafBus = audioCtx.createGain();
+  leafBus.gain.value = 0.65;
 
-  // Langsamer Atem-/Wachstumszyklus + schnellerer Sprosszyklus
-  let slowCycle = Math.random() * TWO_PI;
-  let fastCycle = Math.random() * TWO_PI;
-  let sapPhase = Math.random() * TWO_PI;
-  let sapFilterState = 0;
-  let pendingSpore = false;
-  let lastNow = audioCtx.currentTime;
+  const woodBus = audioCtx.createGain();
+  woodBus.gain.value = 1.35;
 
-  const cells = Array.from({ length: NUM_CELLS }, (_, i) => createBotanicCell(i));
+  const budBus = audioCtx.createGain();
+  budBus.gain.value = 1.10;
 
-  let liveCfg = {
-    rootHz: 165,
-    slowRhyth: 0.62,
-    fastRhyth: 0.48,
-    floraVar: 0.72,
-    mycelCpl: 0.64,
-    sapFlow: 0.44,
-    creakSoft: 0.28,
-    canopyLp: 1480,
-    stereoW: 0.86,
-    roomSpace: 0.68,
-    reverbFb: 0.46,
-    level: 0.72,
+  const subGuardHp = audioCtx.createBiquadFilter();
+  subGuardHp.type = 'highpass';
+  subGuardHp.frequency.value = 55;
+  subGuardHp.Q.value = 0.7;
+
+  const topLp = audioCtx.createBiquadFilter();
+  topLp.type = 'lowpass';
+  topLp.frequency.value = 7600;
+  topLp.Q.value = 0.65;
+
+  // 3D-Raum-Netzwerk: gestaffelte Stereo- & Tiefen-Delays mit kontrolliertem Feedback
+  const delayL = audioCtx.createDelay(2.5);
+  const delayR = audioCtx.createDelay(2.5);
+  const delayFarL = audioCtx.createDelay(2.5);
+  const delayFarR = audioCtx.createDelay(2.5);
+
+  delayL.delayTime.value = 0.22;
+  delayR.delayTime.value = 0.41;
+  delayFarL.delayTime.value = 0.64;
+  delayFarR.delayTime.value = 0.86;
+
+  const fbL = audioCtx.createGain();
+  const fbR = audioCtx.createGain();
+  fbL.gain.value = 0.12;
+  fbR.gain.value = 0.13;
+
+  const echoLpL = audioCtx.createBiquadFilter();
+  const echoLpR = audioCtx.createBiquadFilter();
+  echoLpL.type = 'lowpass';
+  echoLpR.type = 'lowpass';
+  echoLpL.frequency.value = 3400;
+  echoLpR.frequency.value = 3000;
+
+  const dryGain = audioCtx.createGain();
+  dryGain.gain.value = 1.0;
+
+  const wetGain = audioCtx.createGain();
+  wetGain.gain.value = 0.36;
+
+  const masterGain = audioCtx.createGain();
+  masterGain.gain.value = 1.65;
+
+  lowBus.connect(subGuardHp);
+  midBus.connect(subGuardHp);
+  leafBus.connect(subGuardHp);
+  woodBus.connect(subGuardHp);
+  budBus.connect(subGuardHp);
+  subGuardHp.connect(topLp);
+
+  topLp.connect(dryGain);
+  dryGain.connect(masterGain);
+
+  if (typeof audioCtx.createChannelSplitter === 'function' && typeof audioCtx.createChannelMerger === 'function') {
+    const splitter = audioCtx.createChannelSplitter(2);
+    const merger = audioCtx.createChannelMerger(2);
+
+    topLp.connect(splitter);
+    splitter.connect(delayL, 0);
+    splitter.connect(delayR, 1);
+    splitter.connect(delayFarL, 0);
+    splitter.connect(delayFarR, 1);
+
+    delayL.connect(echoLpL);
+    delayR.connect(echoLpR);
+
+    echoLpL.connect(fbL);
+    echoLpR.connect(fbR);
+    fbL.connect(delayR);
+    fbR.connect(delayL);
+
+    echoLpL.connect(merger, 0, 0);
+    echoLpR.connect(merger, 0, 1);
+    delayFarL.connect(merger, 0, 0);
+    delayFarR.connect(merger, 0, 1);
+
+    merger.connect(wetGain);
+    wetGain.connect(masterGain);
+  } else {
+    topLp.connect(delayL);
+    delayL.connect(echoLpL);
+    echoLpL.connect(fbL);
+    fbL.connect(delayL);
+    echoLpL.connect(wetGain);
+    wetGain.connect(masterGain);
+  }
+
+  masterGain.connect(out || audioCtx.destination);
+
+  const tStart = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+
+  // 4 tiefe Saftstrom- / Wurzel-Stimmen
+  const lowVoices = Array.from({ length: NUM_LOW_VOICES }, (_, idx) => {
+    const osc = audioCtx.createOscillator();
+    const lp = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    const panner = hasStereo ? audioCtx.createStereoPanner() : null;
+
+    osc.type = 'sine';
+    osc.frequency.value = 110 * LOW_RATIOS[idx % LOW_RATIOS.length];
+
+    lp.type = 'lowpass';
+    lp.frequency.value = 300;
+    lp.Q.value = 0.7;
+
+    gain.gain.value = 0.0005;
+    const basePan = -0.90 + (1.50 * idx) / Math.max(1, NUM_LOW_VOICES - 1);
+    if (panner) panner.pan.value = basePan;
+
+    osc.connect(lp);
+    lp.connect(gain);
+    if (panner) {
+      gain.connect(panner);
+      panner.connect(lowBus);
+    } else {
+      gain.connect(lowBus);
+    }
+
+    osc.start(tStart);
+
+    return {
+      idx,
+      basePan,
+      osc,
+      lp,
+      gain,
+      panner,
+      phase: rand01() * TWO_PI,
+      rate: 0.032 + idx * 0.009,
+      ratioIdx: idx % LOW_RATIOS.length,
+    };
+  });
+
+  // 5 Mitten-Stimmen
+  const midVoices = Array.from({ length: NUM_MID_VOICES }, (_, idx) => {
+    const osc = audioCtx.createOscillator();
+    const bp = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    const panner = hasStereo ? audioCtx.createStereoPanner() : null;
+
+    osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+    osc.frequency.value = 220 * MID_RATIOS[idx % MID_RATIOS.length];
+
+    bp.type = 'bandpass';
+    bp.frequency.value = 480 + idx * 110;
+    bp.Q.value = 1.3;
+
+    gain.gain.value = 0.0005;
+    const basePan = -0.82 + (1.64 * idx) / Math.max(1, NUM_MID_VOICES - 1);
+    if (panner) panner.pan.value = basePan;
+
+    osc.connect(bp);
+    bp.connect(gain);
+    if (panner) {
+      gain.connect(panner);
+      panner.connect(midBus);
+    } else {
+      gain.connect(midBus);
+    }
+
+    osc.start(tStart);
+
+    return {
+      idx,
+      basePan,
+      osc,
+      bp,
+      gain,
+      panner,
+      phase: rand01() * TWO_PI,
+      rate: 0.05 + idx * 0.015,
+      ratioIdx: idx % MID_RATIOS.length,
+    };
+  });
+
+  // 8 Blätterrauschen-Stimmen mit Pausen zwischen den Windböen
+  const leafBuf = createLeafNoiseBuffer(audioCtx, 4.0);
+  const leafVoices = Array.from({ length: NUM_LEAF_VOICES }, (_, idx) => {
+    const src = audioCtx.createBufferSource();
+    src.buffer = leafBuf;
+    src.loop = true;
+    src.loopStart = rand01() * 2.0;
+    src.loopEnd = src.loopStart + 1.8;
+
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 1100 + idx * 280;
+    hp.Q.value = 0.7;
+
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 2200 + idx * 580;
+    bp.Q.value = 1.3;
+
+    const gain = audioCtx.createGain();
+    gain.gain.value = 0.0002;
+
+    const panner = hasStereo ? audioCtx.createStereoPanner() : null;
+    const basePan = -0.94 + (1.88 * idx) / Math.max(1, NUM_LEAF_VOICES - 1);
+    if (panner) panner.pan.value = basePan;
+
+    src.connect(hp);
+    hp.connect(bp);
+    bp.connect(gain);
+
+    if (panner) {
+      gain.connect(panner);
+      panner.connect(leafBus);
+    } else {
+      gain.connect(leafBus);
+    }
+
+    src.start(tStart);
+
+    return {
+      idx,
+      basePan,
+      src,
+      hp,
+      bp,
+      gain,
+      panner,
+      phase: rand01() * TWO_PI,
+      rate: 0.16 + idx * 0.055,
+    };
+  });
+
+  // 6 Holz- & Ast-Stimmen
+  const woodSlots = Array.from({ length: NUM_WOOD_VOICES }, (_, idx) => ({
+    idx,
+    pan: -0.90 + (1.76 * idx) / Math.max(1, NUM_WOOD_VOICES - 1),
+    timerSec: 0.35 + idx * 0.75,
+  }));
+
+  // 6 Knospen-/Wuchs-Impulse
+  const budSlots = Array.from({ length: NUM_BUD_VOICES }, (_, idx) => ({
+    idx,
+    pan: -0.90 + (1.60 * idx) / Math.max(1, NUM_BUD_VOICES - 1),
+    timerSec: 0.5 + idx * 0.95,
+    ratioIdx: idx % BUD_RATIOS.length,
+  }));
+
+  function triggerWoodEvent(tNow, panPos, woodAmt, warmthAmt) {
+    if (!Number.isFinite(tNow)) return;
+    const modeRoll = rand01();
+    const osc = audioCtx.createOscillator();
+    const bp = audioCtx.createBiquadFilter();
+    const env = audioCtx.createGain();
+    const panner = hasStereo ? audioCtx.createStereoPanner() : null;
+
+    let dur = 0.04;
+    let peak = clamp((0.08 + 0.18 * woodAmt) * lerp(0.85, 1.25, warmthAmt), 0.03, 0.28);
+
+    if (modeRoll < 0.35) {
+      const f0 = 380 + rand01() * 780;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f0, tNow);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(170, f0 * 0.52), tNow + 0.028);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(clamp(f0 * lerp(0.9, 1.5, warmthAmt), 240, 3800), tNow);
+      bp.Q.setValueAtTime(2.2, tNow);
+      dur = 0.035;
+    } else if (modeRoll < 0.68) {
+      const f0 = 540 + rand01() * 980;
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f0, tNow);
+      osc.frequency.linearRampToValueAtTime(f0 * 0.72, tNow + 0.022);
+      osc.frequency.linearRampToValueAtTime(f0 * 1.12, tNow + 0.055);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(clamp(f0 * 1.15, 380, 4400), tNow);
+      bp.Q.setValueAtTime(2.6, tNow);
+      dur = 0.065;
+      peak *= 0.88;
+    } else {
+      const f0 = 155 + rand01() * 210;
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f0, tNow);
+      osc.frequency.linearRampToValueAtTime(f0 * (0.92 + randSigned() * 0.10), tNow + 0.14);
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(clamp(f0 * 1.5, 160, 1100), tNow);
+      bp.Q.setValueAtTime(2.4, tNow);
+      dur = 0.15;
+      peak *= 0.92;
+    }
+
+    env.gain.setValueAtTime(0.0002, tNow);
+    env.gain.linearRampToValueAtTime(peak, tNow + 0.005);
+    env.gain.exponentialRampToValueAtTime(0.0002, tNow + dur);
+
+    if (panner) {
+      panner.pan.setValueAtTime(clamp(panPos + randSigned() * 0.15, -0.95, 0.95), tNow);
+    }
+
+    osc.connect(bp);
+    bp.connect(env);
+    if (panner) {
+      env.connect(panner);
+      panner.connect(woodBus);
+    } else {
+      env.connect(woodBus);
+    }
+
+    osc.start(tNow);
+    osc.stop(tNow + dur + 0.015);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        bp.disconnect();
+        env.disconnect();
+        if (panner) panner.disconnect();
+      } catch (_) {}
+    };
+  }
+
+  function triggerBudNote(tNow, panPos, baseHz, ratioIdx, growthAmt, warmthAmt) {
+    if (!Number.isFinite(tNow)) return;
+    const osc = audioCtx.createOscillator();
+    const lp = audioCtx.createBiquadFilter();
+    const env = audioCtx.createGain();
+    const panner = hasStereo ? audioCtx.createStereoPanner() : null;
+
+    const ratio = BUD_RATIOS[ratioIdx % BUD_RATIOS.length];
+    const fNote = clamp(baseHz * ratio, 220, 2800);
+
+    osc.type = rand01() < 0.65 ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(fNote, tNow);
+
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(clamp(fNote * lerp(1.5, 3.6, warmthAmt), 380, 6200), tNow);
+    lp.Q.setValueAtTime(0.9, tNow);
+
+    const dur = lerp(0.35, 1.15, rand01());
+    const peak = clamp((0.05 + 0.13 * growthAmt) * lerp(0.8, 1.25, warmthAmt), 0.02, 0.19);
+
+    env.gain.setValueAtTime(0.0002, tNow);
+    env.gain.linearRampToValueAtTime(peak, tNow + dur * 0.25);
+    env.gain.exponentialRampToValueAtTime(0.0002, tNow + dur);
+
+    if (panner) {
+      panner.pan.setValueAtTime(clamp(panPos + randSigned() * 0.12, -0.95, 0.95), tNow);
+    }
+
+    osc.connect(lp);
+    lp.connect(env);
+    if (panner) {
+      env.connect(panner);
+      panner.connect(budBus);
+    } else {
+      env.connect(budBus);
+    }
+
+    osc.start(tNow);
+    osc.stop(tNow + dur + 0.02);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        lp.disconnect();
+        env.disconnect();
+        if (panner) panner.disconnect();
+      } catch (_) {}
+    };
+  }
+
+  let lastCtxTime = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+  let eventPulse = 0;
+  let lastTelemetry = {
+    rms: 0,
+    peak: 0,
+    clipCount: 0,
+    bands: { low: 0.34, mid: 0.36, high: 0.30 },
+    panBalance: 0,
+    eventDensity: 0.35,
+    updatedAt: performance.now() / 1000,
+    lowVoices: NUM_LOW_VOICES,
+    midVoices: NUM_MID_VOICES,
+    leafVoices: NUM_LEAF_VOICES,
+    woodVoices: NUM_WOOD_VOICES,
+    budVoices: NUM_BUD_VOICES,
+    totalVoices: NUM_LOW_VOICES + NUM_MID_VOICES + NUM_LEAF_VOICES + NUM_WOOD_VOICES + NUM_BUD_VOICES,
   };
-
-  function exciteCell(cell, cfg, isFastPulse) {
-    const scale = BOTANIC_SCALES[cell.scaleIdx % BOTANIC_SCALES.length];
-    const deg = Math.floor(Math.random() * scale.length);
-    const ratio = scale[deg];
-    const jitter = 1.0 + (Math.random() * 2.0 - 1.0) * (0.008 + 0.025 * cfg.floraVar);
-
-    let mult = 1.0;
-    if (cell.kind === 1) mult = 0.5;
-    else if (cell.kind === 2) mult = 1.5;
-    else if (cell.kind === 3) mult = 1.25;
-
-    cell.targetFreqHz = clamp(cfg.rootHz * ratio * mult * jitter, 42, 2200);
-    if (cell.env < 0.01) {
-      cell.freqHz = cell.targetFreqHz;
-    }
-
-    if (isFastPulse) {
-      cell.attackSec = lerp(0.018, 0.065, Math.random());
-      cell.releaseSec = lerp(0.14, 0.48, Math.random() * (0.4 + 0.6 * cfg.roomSpace));
-      cell.targetPeak = lerp(0.05, 0.14, Math.random()) * lerp(0.55, 1.15, cfg.fastRhyth);
-    } else {
-      cell.attackSec = lerp(0.16, 0.55, Math.random() * (0.4 + 0.6 * cfg.slowRhyth));
-      cell.releaseSec = lerp(0.75, 2.40, Math.random() * (0.35 + 0.65 * cfg.slowRhyth));
-      cell.targetPeak = lerp(0.07, 0.17, Math.random()) * lerp(0.55, 1.2, cfg.slowRhyth);
-    }
-
-    if (cell.kind === 1) {
-      cell.targetPeak *= 0.85;
-    }
-
-    const basePan = -0.88 + (1.76 * cell.idx) / (NUM_CELLS - 1);
-    const drift = (Math.random() * 2.0 - 1.0) * 0.32 * cfg.floraVar;
-    cell.targetPan = clamp((basePan + drift) * cfg.stereoW, -0.92, 0.92);
-    cell.ageSec = 0.0;
-  }
-
-  function triggerSporeBurst(cfg) {
-    const count = 2 + Math.floor(Math.random() * 3);
-    for (let k = 0; k < count; k++) {
-      const idx = Math.floor(Math.random() * NUM_CELLS);
-      exciteCell(cells[idx], cfg, k % 2 === 1);
-      cells[idx].pot = 0.0;
-    }
-  }
-
-  function advanceBlock(blockSec, cfg) {
-    if (pendingSpore) {
-      pendingSpore = false;
-      triggerSporeBurst(cfg);
-    }
-
-    slowCycle = wrapTwoPi(slowCycle + TWO_PI * (0.035 + 0.12 * cfg.slowRhyth) * blockSec);
-    fastCycle = wrapTwoPi(fastCycle + TWO_PI * (0.35 + 1.85 * cfg.fastRhyth) * blockSec);
-
-    const slowWave = 0.5 + 0.5 * Math.sin(slowCycle);
-    const fastWave = 0.5 + 0.5 * Math.sin(fastCycle);
-
-    for (let c = 0; c < NUM_CELLS; c++) {
-      const cell = cells[c];
-      const prev = cells[(c + NUM_CELLS - 1) % NUM_CELLS];
-
-      // Wechselspiel zwischen langsamen Wachstums-/Atemwellen und schnelleren Spross-Pulsen
-      const isSlowCell = c % 2 === 0;
-      const rhythmDrive = isSlowCell
-        ? (0.06 + 0.42 * cfg.slowRhyth) * (0.4 + 0.8 * slowWave)
-        : (0.18 + 1.35 * cfg.fastRhyth) * (0.35 + 0.95 * fastWave);
-
-      const coupling = prev.pot * (0.08 + 0.55 * cfg.mycelCpl);
-      cell.pot += (rhythmDrive + coupling) * blockSec;
-
-      if (Math.random() < 0.015 * cfg.floraVar * blockSec * 20) {
-        cell.scaleIdx = (cell.scaleIdx + 1) % BOTANIC_SCALES.length;
-      }
-
-      if (cell.pot >= 1.0) {
-        cell.pot = 0.0;
-        exciteCell(cell, cfg, !isSlowCell);
-        // Sanfte Nachbar-Kopplung über das Myzel
-        if (Math.random() < 0.25 + 0.55 * cfg.mycelCpl) {
-          const neighbor = cells[(c + 1) % NUM_CELLS];
-          neighbor.pot = clamp(neighbor.pot + 0.35 * cfg.mycelCpl, 0.0, 0.92);
-        }
-      }
-    }
-  }
-
-  function renderCellSample(cell, cfg) {
-    cell.ageSec += invSr;
-    const freqAlpha = clamp(TWO_PI * 18.0 * invSr, 0.0005, 0.03);
-    cell.freqHz += freqAlpha * (cell.targetFreqHz - cell.freqHz);
-    cell.pan += 0.002 * (cell.targetPan - cell.pan);
-
-    let targetEnv = 0.0;
-    if (cell.ageSec < cell.attackSec) {
-      const p = clamp(cell.ageSec / Math.max(cell.attackSec, 0.005), 0.0, 1.0);
-      targetEnv = cell.targetPeak * (p * p * (3.0 - 2.0 * p));
-    } else {
-      const relAge = Math.max(0.0, cell.ageSec - cell.attackSec);
-      const decayFactor = Math.exp(-relAge / Math.max(cell.releaseSec, 0.04));
-      targetEnv = cell.targetPeak * decayFactor;
-    }
-
-    const envAlpha = clamp(TWO_PI * 95.0 * invSr, 0.003, 0.08);
-    cell.env += envAlpha * (targetEnv - cell.env);
-    if (cell.env < 0.00002 && cell.ageSec > cell.attackSec + cell.releaseSec * 3.0) {
-      cell.env = 0.0;
-      return [0.0, 0.0];
-    }
-
-    cell.phase = wrapTwoPi(cell.phase + TWO_PI * cell.freqHz * invSr);
-    cell.subPhase = wrapTwoPi(cell.subPhase + TWO_PI * (cell.freqHz * 0.5) * invSr);
-    cell.vibPhase = wrapTwoPi(cell.vibPhase + TWO_PI * (3.8 + 2.4 * cfg.floraVar) * invSr);
-
-    const vib = 1.0 + Math.sin(cell.vibPhase) * (0.002 + 0.006 * cfg.floraVar);
-    const p1 = wrapTwoPi(cell.phase * vib);
-
-    let raw = 0.0;
-    if (cell.kind === 0) {
-      // Weiches Holz / Marimba (Grundton + sanfte zweite Harmonische)
-      raw = Math.sin(p1) * 0.85 + Math.sin(wrapTwoPi(p1 * 2.0)) * 0.15;
-    } else if (cell.kind === 1) {
-      // Tiefe Wurzel / warmer Sub-Swell
-      raw = Math.sin(cell.subPhase) * 0.72 + Math.sin(p1) * 0.28;
-    } else if (cell.kind === 2) {
-      // Hohler Halm / weicher Atemton
-      raw = Math.sin(p1) * 0.78 + Math.sin(wrapTwoPi(p1 * 3.0)) * 0.08;
-    } else {
-      // Zarter Spross / langsame Schwebung
-      const detuned = Math.sin(wrapTwoPi(p1 * 1.004 + 0.3));
-      raw = (Math.sin(p1) + detuned) * 0.52;
-    }
-
-    // Sanfter, nicht-harter Tiefpass pro Zelle
-    const cutHz = clamp(cell.freqHz * lerp(1.6, 3.4, cfg.floraVar), 220, cfg.canopyLp);
-    const lpA = clamp(TWO_PI * cutHz * invSr, 0.01, 0.45);
-    cell.lp1 += lpA * (raw * cell.env - cell.lp1);
-    cell.lp2 += lpA * (cell.lp1 - cell.lp2);
-
-    const s = cell.lp2;
-    const angle = (cell.pan * 0.5 + 0.5) * 1.5707963;
-    return [s * Math.cos(angle), s * Math.sin(angle)];
-  }
-
-  proc.onaudioprocess = (ev) => {
-    const outL = ev.outputBuffer.getChannelData(0);
-    const outR = ev.outputBuffer.getChannelData(1);
-    const frames = outL.length;
-    const cfg = liveCfg;
-    const blockSec = frames * invSr;
-
-    advanceBlock(blockSec, cfg);
-
-    sapPhase = wrapTwoPi(sapPhase + TWO_PI * (1.2 + cfg.sapFlow * 4.5) * blockSec);
-    const sapCutHz = clamp(240 + 650 * (0.5 + 0.5 * Math.sin(sapPhase)), 180, 1200);
-    const sapAlpha = clamp(TWO_PI * sapCutHz * invSr, 0.005, 0.15);
-
-    const tapEarlyL = Math.floor(clamp(sr * lerp(0.065, 0.160, cfg.roomSpace), 32, roomCap - 16));
-    const tapEarlyR = Math.floor(clamp(sr * lerp(0.095, 0.230, cfg.roomSpace), 32, roomCap - 16));
-    const tapDeepL = Math.floor(clamp(sr * lerp(0.320, 0.920, cfg.roomSpace), 64, roomCap - 16));
-    const tapDeepR = Math.floor(clamp(sr * lerp(0.440, 1.280, cfg.roomSpace), 64, roomCap - 16));
-
-    const fb = clamp(cfg.reverbFb * lerp(0.25, 0.54, cfg.roomSpace), 0.0, 0.56);
-    const wet = clamp(cfg.roomSpace * 0.52, 0.05, 0.55);
-    const dry = 1.0 - 0.22 * wet;
-    const outAlpha = clamp(TWO_PI * cfg.canopyLp * invSr, 0.02, 0.65);
-
-    for (let i = 0; i < frames; i++) {
-      let sumL = 0.0;
-      let sumR = 0.0;
-
-      for (let c = 0; c < NUM_CELLS; c++) {
-        const [cL, cR] = renderCellSample(cells[c], cfg);
-        sumL += cL;
-        sumR += cR;
-      }
-
-      // Sanfter Saft-/Blatt-Rauschstrom (gefiltert, nie scharf)
-      const nSample = noiseBuf
-        ? noiseBuf.getChannelData(0)[i % noiseBuf.length]
-        : (Math.random() * 2.0 - 1.0);
-      sapFilterState += sapAlpha * (nSample - sapFilterState);
-      const sapAmp = cfg.sapFlow * 0.065 * (0.65 + 0.35 * Math.sin(sapPhase));
-      sumL += sapFilterState * sapAmp;
-      sumR -= sapFilterState * sapAmp * 0.85;
-
-      // Sehr dezentes, weiches Holz-Knistern (nur wenn CREAK_SOFT hochgedreht ist)
-      if (cfg.creakSoft > 0.02 && Math.random() < 0.0022 * cfg.creakSoft) {
-        const tick = (Math.random() * 2.0 - 1.0) * 0.09 * cfg.creakSoft;
-        sumL += tick;
-        sumR -= tick * 0.7;
-      }
-
-      // Stereo-Breite über Mid/Side sanft regeln
-      const midDry = 0.5 * (sumL + sumR);
-      const sideDry = 0.5 * (sumL - sumR) * cfg.stereoW;
-      const dryL = midDry + sideDry;
-      const dryR = midDry - sideDry;
-
-      // Frühe + tiefe Raum-Echos aus dem Ringpuffer
-      const eL = roomL[(roomIdx - tapEarlyL + roomCap) % roomCap] || 0.0;
-      const eR = roomR[(roomIdx - tapEarlyR + roomCap) % roomCap] || 0.0;
-      const dL = roomL[(roomIdx - tapDeepL + roomCap) % roomCap] || 0.0;
-      const dR = roomR[(roomIdx - tapDeepR + roomCap) % roomCap] || 0.0;
-
-      lpRoomL += 0.035 * (eL - lpRoomL);
-      lpRoomR += 0.035 * (eR - lpRoomR);
-      lpDeepL += 0.014 * (dL - lpDeepL);
-      lpDeepR += 0.014 * (dR - lpDeepR);
-
-      const echoMixL = lpRoomL * 0.58 + lpDeepL * 0.42;
-      const echoMixR = lpRoomR * 0.58 + lpDeepR * 0.42;
-
-      roomL[roomIdx] = softSat(dryL * 0.55 + echoMixR * fb, 0.78);
-      roomR[roomIdx] = softSat(dryR * 0.55 + echoMixL * fb, 0.78);
-      roomIdx = (roomIdx + 1) % roomCap;
-
-      const mixL = dryL * dry + echoMixL * wet;
-      const mixR = dryR * dry + echoMixR * wet;
-
-      lpOutL += outAlpha * (mixL - lpOutL);
-      lpOutR += outAlpha * (mixR - lpOutR);
-
-      outL[i] = softSat(lpOutL * cfg.level * 1.15, 0.85);
-      outR[i] = softSat(lpOutR * cfg.level * 1.15, 0.85);
-    }
-  };
-
-  proc.connect(out);
-  triggerSporeBurst(liveCfg);
+  let lastGate = false;
 
   return {
-    update({ now, f0 = 165, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.65, params = {} }) {
-      const dt = Math.max(0.001, Math.min(0.25, now - lastNow));
-      lastNow = now;
+    update(payload = {}) {
+      const params = payload.params || payload;
+      if (audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+        audioCtx.resume().catch(() => {});
+      }
 
-      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
-      const pitchFactor = Math.pow(2, clamp(cv0 * 0.5 * (0.3 + shaped.amt), -0.8, 0.8));
+      const tNow = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+      const dt = clamp(tNow - lastCtxTime, 0.004, 0.20);
+      lastCtxTime = tNow;
 
-      const baseRoot = numParam(params, 'ROOT_HZ', 55, 520, Number.isFinite(f0) ? f0 : 165);
-      const rootHz = clamp(baseRoot * pitchFactor, 45, 720);
-      const slowRhyth = clamp(normParam(params, 'SLOW_RHYTH', 0.62) + 0.25 * (shaped.n0 - 0.5), 0.0, 1.0);
-      const fastRhyth = clamp(normParam(params, 'FAST_RHYTH', 0.48) + 0.25 * (shaped.n1 - 0.5), 0.0, 1.0);
-      const floraVar = clamp(normParam(params, 'FLORA_VAR', 0.72) + 0.25 * (shaped.n2 - 0.5), 0.0, 1.0);
-      const mycelCpl = clamp(normParam(params, 'MYCEL_CPL', 0.64) + 0.20 * (shaped.n2 - 0.5), 0.0, 1.0);
-      const sapFlow = clamp(normParam(params, 'SAP_FLOW', 0.44) + 0.20 * (shaped.n0 - 0.5), 0.0, 1.0);
-      const creakSoft = clamp(normParam(params, 'CREAK_SOFT', 0.28) + 0.15 * (shaped.n1 - 0.5), 0.0, 1.0);
-      const canopyLp = numParam(params, 'CANOPY_LP', 320, 3200, 1480);
-      const stereoW = clamp(normParam(params, 'STEREO_W', 0.86) + 0.15 * Math.abs(shaped.c3), 0.0, 1.0);
-      const roomSpace = clamp(normParam(params, 'ROOM_SPACE', 0.68) + 0.25 * (shaped.n3 - 0.5), 0.0, 1.0);
-      const reverbFb = clamp(normParam(params, 'REVERB_FB', 0.46) + 0.20 * (shaped.n3 - 0.5), 0.0, 1.0);
-      const level = clamp(normParam(params, 'LEVEL', 0.72), 0.0, 1.0);
+      const cv0 = Number.isFinite(payload.cv0) ? payload.cv0 : 0;
+      const cv1 = Number.isFinite(payload.cv1) ? payload.cv1 : 0;
+      const cv2 = Number.isFinite(payload.cv2) ? payload.cv2 : 0;
+      const cv3 = Number.isFinite(payload.cv3) ? payload.cv3 : 0;
+      const modAmt = Number.isFinite(payload.modAmt) ? payload.modAmt : 0.5;
+
+      const brain = extractBrainInfluence(params);
+      const cvin = extractCvinSignal(payload, params);
+
+      const shaped = shapeCv({
+        now: tNow,
+        cv0: cv0 * 0.16 + cvin.value * 0.08,
+        cv1: cv1 * 0.16 + (brain.energy - 0.5) * 0.06,
+        cv2: cv2 * 0.16 + (brain.tension - 0.5) * 0.06,
+        cv3: cv3 * 0.16 + (brain.novelty - 0.5) * 0.06,
+        modAmt: clamp(modAmt * 0.38 + cvin.mag * 0.04, 0.05, 0.65),
+      });
+
+      const baseHz = clamp(
+        numParam(params, ['BASE_HZ', 'base_hz', 'baseHz'], 140, 320, 196),
+        140,
+        320
+      );
+
+      const pulseRate = clamp(
+        normParam(params, ['PULSE_RT', 'pulse_rt', 'pace', 'PACE'], 0.48) + 0.08 * (shaped.n1 - 0.5),
+        0.05,
+        1.0
+      );
+      const growth = clamp(
+        normParam(params, ['GROWTH', 'growth', 'CELL_FUSE', 'cell_fuse'], 0.62) + 0.08 * (shaped.n2 - 0.5),
+        0.05,
+        1.0
+      );
+      const leafRustle = clamp(
+        normParam(params, ['LEAF_RUSTLE', 'leaf_rustle', 'FLUID_FLOW', 'fluid_flow'], 0.36) + 0.06 * (shaped.n0 - 0.5),
+        0.0,
+        1.0
+      );
+      const woodCrack = clamp(
+        normParam(params, ['WOOD_CRACK', 'wood_crack', 'DRIFT_MIX', 'drift_mix'], 0.58) + 0.08 * (shaped.n3 - 0.5),
+        0.0,
+        1.0
+      );
+      const space3d = clamp(
+        normParam(params, ['SPACE_3D', 'space_3d', 'SPACE', 'space'], 0.74),
+        0.0,
+        1.0
+      );
+      const warmth = clamp(
+        normParam(params, ['WARMTH', 'warmth', 'CHAMBER_LP', 'chamber_lp'], 0.66),
+        0.1,
+        1.0
+      );
+      const stereoW = clamp(
+        normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.96),
+        0.0,
+        1.0
+      );
+      const level = clamp(
+        normParam(params, ['LEVEL', 'level'], 0.78),
+        0.0,
+        1.0
+      );
 
       smoother.setTargets({
-        rootHz,
-        slowRhyth,
-        fastRhyth,
-        floraVar,
-        mycelCpl,
-        sapFlow,
-        creakSoft,
-        canopyLp,
+        pulseRate,
+        growth,
+        leafRustle,
+        woodCrack,
+        space3d,
+        warmth,
         stereoW,
-        roomSpace,
-        reverbFb,
         level,
       });
 
-      liveCfg = {
-        rootHz: smoother.get('rootHz'),
-        slowRhyth: smoother.get('slowRhyth'),
-        fastRhyth: smoother.get('fastRhyth'),
-        floraVar: smoother.get('floraVar'),
-        mycelCpl: smoother.get('mycelCpl'),
-        sapFlow: smoother.get('sapFlow'),
-        creakSoft: smoother.get('creakSoft'),
-        canopyLp: smoother.get('canopyLp'),
-        stereoW: smoother.get('stereoW'),
-        roomSpace: smoother.get('roomSpace'),
-        reverbFb: smoother.get('reverbFb'),
-        level: smoother.get('level'),
-      };
+      const sRate = smoother.stepSample('pulseRate', dt, 0.20);
+      const sGrowth = smoother.stepSample('growth', dt, 0.22);
+      const sLeaf = smoother.stepSample('leafRustle', dt, 0.20);
+      const sWood = smoother.stepSample('woodCrack', dt, 0.20);
+      const sSpace = smoother.stepSample('space3d', dt, 0.24);
+      const sWarm = smoother.stepSample('warmth', dt, 0.20);
+      const sStereo = smoother.stepSample('stereoW', dt, 0.18);
+      const sLevel = smoother.stepSample('level', dt, 0.08);
 
-      if (Math.abs(cv1) > 0.78) {
-        pendingSpore = true;
+      topLp.frequency.setTargetAtTime(lerp(3600, 8600, sWarm), tNow, 0.25);
+
+      const dBase = lerp(0.18, 0.50, sSpace);
+      delayL.delayTime.setTargetAtTime(dBase, tNow, 0.28);
+      delayR.delayTime.setTargetAtTime(dBase * 1.48, tNow, 0.28);
+      delayFarL.delayTime.setTargetAtTime(dBase * 2.15, tNow, 0.32);
+      delayFarR.delayTime.setTargetAtTime(dBase * 2.75, tNow, 0.32);
+
+      const fbAmt = clamp(0.06 + 0.11 * sSpace, 0.04, 0.17);
+      fbL.gain.setTargetAtTime(fbAmt, tNow, 0.28);
+      fbR.gain.setTargetAtTime(fbAmt, tNow, 0.28);
+
+      dryGain.gain.setTargetAtTime(lerp(1.0, 0.88, sSpace), tNow, 0.20);
+      wetGain.gain.setTargetAtTime(lerp(0.10, 0.42, sSpace), tNow, 0.25);
+
+      // Kräftigerer Ausgangspegel für den Mixer (ca. -12 bis -18 dB statt -32 dB)
+      const targetMaster = sLevel <= 0.005 ? 0.0001 : clamp(sLevel * 2.6, 0.002, 2.8);
+      masterGain.gain.setTargetAtTime(targetMaster, tNow, 0.08);
+
+      // 1) 4 tiefe Saftstrom- / Wurzel-Stimmen
+      for (const lv of lowVoices) {
+        lv.phase = wrapTwoPi(lv.phase + dt * lv.rate * lerp(0.55, 1.5, sRate));
+        const swell = Math.pow(0.5 - 0.5 * Math.cos(lv.phase), 2.0);
+        if (swell < 0.01 && rand01() < dt * 0.2) {
+          lv.ratioIdx = (lv.ratioIdx + 1) % LOW_RATIOS.length;
+        }
+        const fLow = clamp(baseHz * 0.5 * LOW_RATIOS[lv.ratioIdx], 70, 220);
+        lv.osc.frequency.setTargetAtTime(fLow, tNow, 0.12);
+        lv.lp.frequency.setTargetAtTime(clamp(fLow * lerp(1.6, 2.8, sWarm), 130, 520), tNow, 0.22);
+
+        const lAmp = clamp(swell * 0.13 * sGrowth, 0.0005, 0.16);
+        lv.gain.gain.setTargetAtTime(lAmp, tNow, 0.18);
+        if (lv.panner) {
+          lv.panner.pan.setTargetAtTime(clamp(lv.basePan * sStereo, -0.90, 0.85), tNow, 0.22);
+        }
       }
-      void dt;
+
+      // 2) 5 Mitten-Stimmen
+      for (const mv of midVoices) {
+        mv.phase = wrapTwoPi(mv.phase + dt * mv.rate * lerp(0.6, 1.7, sRate));
+        const rawWave = 0.5 + 0.5 * Math.sin(mv.phase);
+        const mSwell = rawWave > 0.35 ? Math.pow((rawWave - 0.35) / 0.65, 1.7) : 0.0;
+        if (mSwell < 0.01 && rand01() < dt * 0.3) {
+          mv.ratioIdx = (mv.ratioIdx + 1 + Math.floor(rand01() * 2)) % MID_RATIOS.length;
+        }
+        const fMid = clamp(baseHz * MID_RATIOS[mv.ratioIdx], 180, 920);
+        mv.osc.frequency.setTargetAtTime(fMid, tNow, 0.08);
+        mv.bp.frequency.setTargetAtTime(clamp(fMid * lerp(1.1, 1.8, sWarm), 220, 1500), tNow, 0.18);
+
+        const mAmp = mSwell <= 0.002 ? 0.0005 : clamp(mSwell * 0.12 * lerp(0.5, 1.2, sGrowth), 0.0005, 0.14);
+        mv.gain.gain.setTargetAtTime(mAmp, tNow, 0.14);
+        if (mv.panner) {
+          mv.panner.pan.setTargetAtTime(clamp(mv.basePan * sStereo, -0.92, 0.92), tNow, 0.20);
+        }
+      }
+
+      // 3) Kurze, unterbrochene Blätter-Windböen
+      for (const lf of leafVoices) {
+        const speed = lerp(0.55, 2.1, sRate);
+        lf.phase = wrapTwoPi(lf.phase + dt * lf.rate * speed);
+        const rawWave = 0.5 + 0.5 * Math.sin(lf.phase);
+        const burst = rawWave > 0.52 ? Math.pow((rawWave - 0.52) / 0.48, 1.8) : 0.0;
+
+        lf.hp.frequency.setTargetAtTime(clamp(1050 + lf.idx * 260 + burst * 650, 750, 3600), tNow, 0.15);
+        lf.bp.frequency.setTargetAtTime(clamp(2000 + lf.idx * 560 + burst * 1600 * sLeaf, 1200, 7200), tNow, 0.15);
+
+        const amp = (sLeaf <= 0.01 || burst <= 0.001)
+          ? 0.0002
+          : clamp(burst * 0.14 * sLeaf, 0.0005, 0.16);
+        lf.gain.gain.setTargetAtTime(amp, tNow, 0.09);
+
+        if (lf.panner) {
+          lf.panner.pan.setTargetAtTime(clamp(lf.basePan * sStereo, -0.95, 0.95), tNow, 0.18);
+        }
+      }
+
+      // 4) Holz- & Ast-Knacken / Knicken / Knarzen
+      const gateRising = cvin.gate && !lastGate;
+      lastGate = cvin.gate;
+
+      for (const ws of woodSlots) {
+        ws.timerSec -= dt;
+        if (ws.timerSec <= 0 || gateRising) {
+          if (sWood > 0.02 || gateRising) {
+            triggerWoodEvent(tNow, ws.pan * sStereo, sWood, sWarm);
+          }
+          const avgSec = lerp(2.8, 0.45, clamp(sWood * 0.7 + sRate * 0.3, 0, 1));
+          ws.timerSec = Math.max(0.20, avgSec * (0.45 + rand01() * 1.05));
+        }
+      }
+
+      // 5) Zarte, polyphone Knospen-/Wuchs-Impulse
+      for (const bs of budSlots) {
+        bs.timerSec -= dt;
+        if (bs.timerSec <= 0) {
+          if (sGrowth > 0.03) {
+            bs.ratioIdx = (bs.ratioIdx + 1 + Math.floor(rand01() * 3)) % BUD_RATIOS.length;
+            triggerBudNote(tNow, bs.pan * sStereo, baseHz, bs.ratioIdx, sGrowth, sWarm);
+          eventPulse = Math.min(1, eventPulse + 0.25);
+          }
+          const avgBudSec = lerp(2.6, 0.55, clamp(sGrowth * 0.65 + sRate * 0.35, 0, 1));
+          bs.timerSec = Math.max(0.25, avgBudSec * (0.5 + rand01() * 1.1));
+        }
+      }
+
+      eventPulse = Math.max(0, eventPulse - dt * 1.1);
+      const lowEnergy = clamp(safe(lowBus.gain && lowBus.gain.value, 1.15) * (0.12 + 0.14 * sGrowth), 0, 1);
+      const midEnergy = clamp(safe(midBus.gain && midBus.gain.value, 1.20) * (0.11 + 0.15 * sGrowth + 0.08 * eventPulse), 0, 1);
+      const highEnergy = clamp(
+        safe(leafBus.gain && leafBus.gain.value, 0.65) * (0.06 + 0.16 * sLeaf) +
+        safe(woodBus.gain && woodBus.gain.value, 1.35) * (0.05 + 0.24 * eventPulse * sWood),
+        0,
+        1
+      );
+      const bandSum = Math.max(1e-6, lowEnergy + midEnergy + highEnergy);
+      const bands = {
+        low: Number((lowEnergy / bandSum).toFixed(3)),
+        mid: Number((midEnergy / bandSum).toFixed(3)),
+        high: Number((highEnergy / bandSum).toFixed(3)),
+      };
+      const rawLevel = clamp(
+        (0.22 + 0.28 * sGrowth + 0.14 * sLeaf + 0.26 * eventPulse) * clamp(sLevel, 0.1, 1.25),
+        0.02,
+        0.95
+      );
+      const rms = Number((rawLevel * 0.72).toFixed(4));
+      const peak = Number(clamp(rawLevel * (1.18 + 0.22 * eventPulse), rms, 0.99).toFixed(4));
+      const panBalance = Number(clamp(safe(shaped && shaped.pan, 0) * 0.6 + 0.15 * Math.sin(tNow * 0.35), -1, 1).toFixed(3));
+      const eventDensity = Number(clamp(0.18 + 0.55 * sRate + 0.35 * eventPulse, 0, 1).toFixed(3));
+
+      lastTelemetry = {
+        rms,
+        peak,
+        clipCount: 0,
+        bands,
+        panBalance,
+        eventDensity,
+        updatedAt: performance.now() / 1000,
+        lowVoices: NUM_LOW_VOICES,
+        midVoices: NUM_MID_VOICES,
+        leafVoices: NUM_LEAF_VOICES,
+        woodVoices: NUM_WOOD_VOICES,
+        budVoices: NUM_BUD_VOICES,
+        totalVoices: NUM_LOW_VOICES + NUM_MID_VOICES + NUM_LEAF_VOICES + NUM_WOOD_VOICES + NUM_BUD_VOICES,
+      };
+      return { telemetry: lastTelemetry };
     },
-    onAction(actionKey) {
-      if (actionKey === 'SPORE_TRG') {
-        pendingSpore = true;
+
+    getTelemetry() {
+      return {
+        engine: 'botanica',
+        analysis: {
+          rms: Number(analysisRms.toFixed(4)),
+          peak: Number(analysisPeak.toFixed(4)),
+        },
+        cvOut: Number(clamp(analysisRms * 1.6 - 0.3, -1, 1).toFixed(4)),
+        gateOut: analysisPeak > 0.30 ? 1 : 0,
+      };
+    },
+    onAction(actionKey, payload = {}) {
+      const params = payload.params || {};
+      if (audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+        audioCtx.resume().catch(() => {});
+      }
+      const tNow = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
+      const wAmt = normParam(params, ['WOOD_CRACK', 'wood_crack', 'DRIFT_MIX'], 0.6);
+      const warm = normParam(params, ['WARMTH', 'warmth'], 0.66);
+      const stW = normParam(params, ['STEREO_W', 'stereo_w'], 0.96);
+
+      if (actionKey === 'CELL_STIR' || actionKey === 'SYNC_TRG' || actionKey === 'CHIRP_NOW' || !actionKey) {
+        const slot = woodSlots[Math.floor(rand01() * woodSlots.length)] || woodSlots[0];
+        triggerWoodEvent(tNow, slot.pan * stW, clamp(wAmt + 0.25, 0.2, 1.0), warm);
+        eventPulse = Math.min(1, eventPulse + 0.45);
       }
     },
-    onGate() {
-      pendingSpore = true;
+
+    onGate(payload = {}) {
+      this.onAction('CELL_STIR', payload);
     },
+
+    getTelemetry() {
+      return lastTelemetry;
+    },
+
     destroy() {
-      try {
-        proc.onaudioprocess = null;
-        proc.disconnect();
-      } catch (_) {}
+      for (const lv of lowVoices) {
+        try { lv.osc.stop(); } catch (_) {}
+        for (const n of [lv.osc, lv.lp, lv.gain, lv.panner]) {
+          if (n) { try { n.disconnect(); } catch (_) {} }
+        }
+      }
+      for (const mv of midVoices) {
+        try { mv.osc.stop(); } catch (_) {}
+        for (const n of [mv.osc, mv.bp, mv.gain, mv.panner]) {
+          if (n) { try { n.disconnect(); } catch (_) {} }
+        }
+      }
+      for (const lf of leafVoices) {
+        try { lf.src.stop(); } catch (_) {}
+        for (const n of [lf.src, lf.hp, lf.bp, lf.gain, lf.panner]) {
+          if (n) { try { n.disconnect(); } catch (_) {} }
+        }
+      }
+      for (const n of [
+        lowBus, midBus, leafBus, woodBus, budBus, subGuardHp, topLp,
+        delayL, delayR, delayFarL, delayFarR, fbL, fbR, echoLpL, echoLpR,
+        dryGain, wetGain, masterGain,
+      ]) {
+        if (n) { try { n.disconnect(); } catch (_) {} }
+      }
     },
   };
 }

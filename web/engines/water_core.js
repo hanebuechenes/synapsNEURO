@@ -11,7 +11,7 @@ export function safe(v, fallback = 0) {
   return Number.isFinite(v) ? v : fallback;
 }
 
-export function softClip(x, ceiling = 0.65) {
+export function softClip(x, ceiling = 0.90) {
   const s = safe(x, 0);
   const ax = Math.abs(s);
   const knee = ceiling * 0.72;
@@ -115,13 +115,16 @@ export function createBubbleBank(voices = 12) {
   };
 }
 
+let analysisRms = 0.0;
+let analysisPeak = 0.0;
+
 export function wrapStreamEngine(audioCtx, out, shaperOpts, onUpdate, onGate, onSample) {
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1 / sr;
   const shapeCv = createCvShaper(shaperOpts);
-  const proc = audioCtx.createScriptProcessor(1024, 0, 2);
+  const proc = audioCtx.createScriptProcessor(2048, 0, 2);
   const masterGain = audioCtx.createGain();
-  masterGain.gain.value = 0.85;
+  masterGain.gain.value = 1.0;
   proc.connect(masterGain);
   masterGain.connect(out);
 
@@ -130,18 +133,56 @@ export function wrapStreamEngine(audioCtx, out, shaperOpts, onUpdate, onGate, on
   proc.onaudioprocess = (ev) => {
     const chL = ev.outputBuffer.getChannelData(0);
     const chR = ev.outputBuffer.getChannelData(1);
-    for (let i = 0; i < chL.length; i++) {
+    const frames = chL.length;
+    let rmsAcc = 0.0;
+    let peakHold = 0.0;
+    for (let i = 0; i < frames; i++) {
       onSample(i, sr, invSr, bubOut, chL, chR);
+      const sL = Number.isFinite(chL[i]) ? chL[i] : 0.0;
+      const sR = Number.isFinite(chR[i]) ? chR[i] : 0.0;
+      const mono = 0.5 * (sL + sR);
+      rmsAcc += mono * mono;
+      const absMax = Math.max(Math.abs(sL), Math.abs(sR));
+      if (absMax > peakHold) peakHold = absMax;
+    }
+    if (frames > 0) {
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(rmsAcc / frames)));
+      analysisPeak = Math.min(0.90, Math.max(peakHold, analysisPeak * 0.92));
     }
   };
 
   return {
-    update(args) {
-      const shaped = shapeCv(args);
-      onUpdate(shaped, args);
+    update(args = {}) {
+      const params = args.params || {};
+      const brain = extractBrainInfluence(args, params);
+      const cvin = extractCvinSignal(args, params);
+      const enriched = {
+        ...args,
+        cv0: (args.cv0 || 0) + cvin.value * 0.35,
+        cv1: (args.cv1 || 0) + (brain.active ? (brain.energy - 0.5) * 0.45 : 0),
+        cv2: (args.cv2 || 0) + (brain.active ? (brain.tension - 0.5) * 0.45 : 0),
+        cv3: (args.cv3 || 0) + (brain.active ? (brain.novelty - 0.5) * 0.45 : 0),
+        modAmt: Math.max(0.05, Math.min(1.5, (args.modAmt ?? 0.5) + cvin.mag * 0.20 + (brain.active ? brain.energy * 0.15 : 0))),
+        brain,
+        cvin,
+      };
+      const shaped = shapeCv(enriched);
+      if (cvin.gate && !this._lastCvinGate && typeof onGate === 'function') onGate();
+      this._lastCvinGate = cvin.gate;
+      onUpdate(shaped, enriched);
     },
     onGate() {
       if (onGate) onGate();
+    },
+    getTelemetry() {
+      return {
+        analysis: {
+          rms: Number(analysisRms.toFixed(4)),
+          peak: Number(analysisPeak.toFixed(4)),
+        },
+        cvOut: Number(clamp(analysisRms * 1.6 - 0.3, -1, 1).toFixed(4)),
+        gateOut: analysisPeak > 0.30 ? 1 : 0,
+      };
     },
     destroy() {
       try { proc.disconnect(); masterGain.disconnect(); } catch (_) {}

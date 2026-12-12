@@ -1,181 +1,317 @@
-import { createCvShaper } from './cv_util.js';
-// Portiert & optimiert aus synapsESP (engine_resonator.cpp) für synapsNeuro
-export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
-  const shapeCv = createCvShaper({ slewSec: 0.30, depth: 0.45, maxLfoHz: 2.0 });
-  const noiseBuf = makeNoiseBuffer(audioCtx);
-  const hasStereo = typeof audioCtx.createStereoPanner === 'function';
+import { createCvShaper, createParamSmoother } from './cv_util.js';
 
-  const oscA = audioCtx.createOscillator();
-  const oscB = audioCtx.createOscillator();
-  const modOsc = audioCtx.createOscillator();
-  const modGain = audioCtx.createGain();
+const RES_TWO_PI = Math.PI * 2;
+const MODE_COUNT = 3;
+const MODE_RATIOS = [1.000, 1.593, 2.136];
+const PARAM_KEYS = [
+  'pitchHz', 'bright', 'ringSec', 'detune',
+  'space', 'stereoW', 'level'
+];
 
-  oscA.type = 'sine';
-  oscB.type = 'sine';
-  modOsc.type = 'sine';
+function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
+  return v < lo ? lo : (v > hi ? hi : v);
+}
 
-  oscA.frequency.value = 110;
-  oscB.frequency.value = 165;
-  modOsc.frequency.value = 3.0;
-  modGain.gain.value = 20;
+function wrapTwoPi(a) {
+  if (!Number.isFinite(a)) return 0;
+  let x = a % RES_TWO_PI;
+  if (x < 0) x += RES_TWO_PI;
+  return x;
+}
 
-  const noiseSrc = audioCtx.createBufferSource();
-  noiseSrc.buffer = noiseBuf;
-  noiseSrc.loop = true;
+function softClip(x, lim) {
+  if (!Number.isFinite(x)) return 0;
+  const ceiling = Math.max(lim, 0.05);
+  const ax = Math.abs(x);
+  const knee = ceiling * 0.75;
+  if (ax <= knee) return x;
+  const sign = x >= 0 ? 1 : -1;
+  const over = ax - knee;
+  const span = ceiling - knee;
+  return sign * (knee + span * (over / (over + span)));
+}
 
-  const filterA = audioCtx.createBiquadFilter();
-  filterA.type = 'bandpass';
-  filterA.frequency.value = 740;
-  filterA.Q.value = 5.2;
+function findParamValue(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) {
+    if (k in params && params[k] !== undefined && params[k] !== null) return params[k];
+  }
+  const lower = {};
+  for (const [k, v] of Object.entries(params)) {
+    lower[String(k).toLowerCase()] = v;
+  }
+  for (const k of keys) {
+    const lk = String(k).toLowerCase();
+    if (lk in lower && lower[lk] !== undefined && lower[lk] !== null) return lower[lk];
+  }
+  return undefined;
+}
 
-  const filterNoise = audioCtx.createBiquadFilter();
-  filterNoise.type = 'highpass';
-  filterNoise.frequency.value = 2100;
-  filterNoise.Q.value = 1.5;
+function numParam(params, keys, min, max, fallback) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? clamp(n, min, max) : fallback;
+}
 
-  const toneGain = audioCtx.createGain();
-  toneGain.gain.value = 0.24;
+function normParam(params, keys, fallbackNorm) {
+  const raw = findParamValue(params, keys);
+  if (raw === undefined) return fallbackNorm;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallbackNorm;
+  const s = n >= 0 && n <= 1 ? n : n / 100;
+  return clamp(s, 0, 1);
+}
 
-  const noiseGain = audioCtx.createGain();
-  noiseGain.gain.value = 0.14;
+function resolveParam(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) if (k in params && params[k] != null && params[k] !== '') return params[k];
+  const low = Object.fromEntries(Object.entries(params).map(([k, v]) => [k.toLowerCase(), v]));
+  for (const k of keys) { const lk = k.toLowerCase(); if (lk in low && low[lk] != null && low[lk] !== '') return low[lk]; }
+  return undefined;
+}
+function extractBrainInfluence(payload, params) {
+  const raw = (payload && (payload.brain || payload.brainState)) || (params && (params.brain || params._brain)) ||
+    (payload && payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) || null;
+  const e = resolveParam(params, ['BRAIN_ENERGY', 'brain_energy', 'coherence']);
+  const t = resolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = resolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
+  const b = raw && typeof raw === 'object' ? raw : {};
+  return {
+    active: Boolean(raw || e !== undefined || t !== undefined || n !== undefined),
+    energy: clamp(Number(b.energy ?? b.coherence ?? e ?? 0.5), 0, 1),
+    tension: clamp(Number(b.tension ?? b.stagnation ?? b.flux_trend ?? t ?? 0.5), 0, 1),
+    novelty: clamp(Number(b.novelty ?? b.reward ?? n ?? 0.5), 0, 1),
+  };
+}
+function extractCvinSignal(payload, params) {
+  const rcv = (payload && (payload.cvin ?? payload.cvIn)) ?? resolveParam(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) val = clamp(Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv, -1.5, 1.5);
+  else if (typeof rcv === 'string' && rcv.trim()) { const x = Number(rcv); if (Number.isFinite(x)) val = clamp(Math.abs(x) > 1.5 ? x / 5.0 : x, -1.5, 1.5); }
+  else if (rcv && typeof rcv === 'object') val = clamp(Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0, -1.5, 1.5);
+  const rg = (payload && (payload.cvinGate ?? payload.cvInGate)) ?? resolveParam(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+  const gate = typeof rg === 'boolean' ? rg : typeof rg === 'number' ? rg > 0.5 :
+    typeof rg === 'string' ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase()) : Math.abs(val) > 0.72;
+  return { value: val, mag: clamp(Math.abs(val), 0, 1.5), gate };
+}
 
-  const panNode = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (panNode) panNode.pan.value = 0.0;
+export function createEngine({ audioCtx, out }) {
+  const sr = clamp(audioCtx.sampleRate || 48000, 8000, 192000);
+  const invSr = 1.0 / sr;
+  const shapeCv = createCvShaper({ slewSec: 0.025, depth: 0.35, maxLfoHz: 1.5 });
 
-  const delayL = audioCtx.createDelay(1.0);
-  const delayR = audioCtx.createDelay(1.0);
-  delayL.delayTime.value = 0.17;
-  delayR.delayTime.value = 0.25;
+  let lastCvinGate = false;
+  const smoother = createParamSmoother(
+    {
+      pitchHz: 196,
+      bright: 0.55,
+      ringSec: 0.62,
+      detune: 0.35,
+      space: 0.60,
+      stereoW: 0.80,
+      level: 0.72,
+    },
+    0.015
+  );
 
-  const fbL = audioCtx.createGain();
-  const fbR = audioCtx.createGain();
-  fbL.gain.value = 0.36;
-  fbR.gain.value = 0.36;
+  const phases = new Float32Array(MODE_COUNT);
+  const envs = new Float32Array(MODE_COUNT);
 
-  const wetGain = audioCtx.createGain();
-  wetGain.gain.value = 0.28;
+  let lpL = 0.0;
+  let lpR = 0.0;
+  let lastAvgEnergy = 0.0;
+  let lastGateHigh = false;
+  let lastCvTrigHigh = false;
+  let lastRms = 0.0;
+  let lastPeak = 0.0;
 
-  const masterGain = audioCtx.createGain();
-  masterGain.gain.value = 0.72;
+  const echoLen = Math.max(8192, Math.floor(sr * 0.25));
+  const echoL = new Float32Array(echoLen);
+  const echoR = new Float32Array(echoLen);
+  let echoIdx = 0;
 
-  modOsc.connect(modGain);
-  modGain.connect(oscA.frequency);
-  modGain.connect(oscB.frequency);
-
-  oscA.connect(filterA);
-  oscB.connect(filterA);
-  filterA.connect(toneGain);
-
-  noiseSrc.connect(filterNoise);
-  filterNoise.connect(noiseGain);
-
-  const mixNode = audioCtx.createGain();
-  toneGain.connect(mixNode);
-  noiseGain.connect(mixNode);
-
-  if (panNode) {
-    mixNode.connect(panNode);
-    panNode.connect(masterGain);
-  } else {
-    mixNode.connect(masterGain);
+  function pluckModes(brightOverride) {
+    const brightNorm = Number.isFinite(brightOverride)
+      ? clamp(brightOverride, 0, 1)
+      : clamp(smoother.get('bright'), 0, 1);
+    for (let m = 0; m < MODE_COUNT; m++) {
+      const w = m === 0 ? 1.0 : ((0.25 + 0.75 * brightNorm) / m);
+      envs[m] = Math.max(envs[m], clamp(w, 0.0, 1.0));
+    }
   }
 
-  mixNode.connect(delayL);
-  mixNode.connect(delayR);
-  delayL.connect(fbL);
-  delayR.connect(fbR);
-  fbL.connect(delayR);
-  fbR.connect(delayL);
-  delayL.connect(wetGain);
-  delayR.connect(wetGain);
-  wetGain.connect(masterGain);
-  masterGain.connect(out);
+  // Initialer Anriss wie in setup()
+  pluckModes(0.55);
 
-  const t0 = audioCtx.currentTime;
-  oscA.start(t0);
-  oscB.start(t0);
-  modOsc.start(t0);
-  noiseSrc.start(t0, 0.37);
+  const bufSize = 2048;
+  const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
 
-  let stepCounter = 0;
+  proc.onaudioprocess = (ev) => {
+    const outL = ev.outputBuffer.getChannelData(0);
+    const outR = ev.outputBuffer.getChannelData(1);
+    const frames = outL.length;
 
-  function fireTransient(ctx, baseFreq, cv1, cv2, boost = 1.0) {
-    const t = ctx.currentTime;
-    const pulseOsc = ctx.createOscillator();
-    const pulseEnv = ctx.createGain();
-    const ratios = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
-    const ratio = ratios[stepCounter % ratios.length];
-    stepCounter += 1;
+    for (const k of PARAM_KEYS) {
+      smoother.stepSample(k, frames * invSr, 0.015);
+    }
 
-    const hz = Math.max(45, Math.min(3600, baseFreq * ratio * (1.0 + 0.3 * (cv2 || 0))));
-    pulseOsc.type = 'sine';
-    pulseOsc.frequency.setValueAtTime(hz, t);
-    
+    const pitchHz = clamp(smoother.get('pitchHz'), 75.0, 520.0);
+    const brightNorm = clamp(smoother.get('bright'), 0.0, 1.0);
+    const ringNorm = clamp(smoother.get('ringSec'), 0.0, 1.0);
+    const detNorm = clamp(smoother.get('detune'), 0.0, 1.0);
+    const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
+    const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
+    const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
 
-    const dur = 0.55;
-    const peak = Math.min(0.32, (0.11 + Math.abs(cv1 || 0) * 0.15) * boost);
-    pulseEnv.gain.setValueAtTime(0.0001, t);
-    pulseEnv.gain.linearRampToValueAtTime(peak, t + 0.008);
-    pulseEnv.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const baseDecaySec = 0.25 + ringNorm * 2.8;
+    const inc = new Float32Array(MODE_COUNT);
+    const dec = new Float32Array(MODE_COUNT);
 
-    pulseOsc.connect(pulseEnv);
-    pulseEnv.connect(masterGain);
-    pulseOsc.start(t);
-    pulseOsc.stop(t + dur + 0.02);
-  }
+    for (let m = 0; m < MODE_COUNT; m++) {
+      const detMul = 1.0 + (m - 1.0) * 0.006 * detNorm;
+      const hz = clamp(pitchHz * MODE_RATIOS[m] * detMul, 35.0, 5200.0);
+      inc[m] = RES_TWO_PI * hz * invSr;
+      dec[m] = Math.exp(-1.0 / Math.max((baseDecaySec / (1.0 + m * 0.7)) * sr, 1.0));
+      phases[m] = wrapTwoPi(phases[m]);
+    }
+
+    const lpAlpha = clamp(RES_TWO_PI * (1600.0 + 2800.0 * brightNorm) * invSr, 0.02, 0.80);
+    const tapL = Math.floor(clamp(sr * (0.055 + 0.065 * spaceNorm), 24.0, echoLen - 16));
+    const tapR = Math.floor(clamp(sr * (0.085 + 0.075 * spaceNorm), 24.0, echoLen - 16));
+    const fb = clamp(0.18 + 0.34 * spaceNorm, 0.0, 0.50);
+    const wet = clamp(0.12 + 0.36 * spaceNorm, 0.0, 0.50);
+    const dry = 1.0 - 0.25 * wet;
+    const spread = 0.2 + 0.45 * stereoNorm;
+
+    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
+    let avgE = 0.0;
+    let sumSq = 0.0;
+    let peakVal = 0.0;
+
+    for (let i = 0; i < frames; i++) {
+      let sL = 0.0;
+      let sR = 0.0;
+      for (let m = 0; m < MODE_COUNT; m++) {
+        envs[m] *= dec[m];
+        if (envs[m] < 1e-12) envs[m] = 0.0;
+        phases[m] += inc[m];
+        if (phases[m] >= RES_TWO_PI) phases[m] -= RES_TWO_PI;
+        const tone = Math.sin(phases[m]) * envs[m] * 0.24;
+        const pan = 0.5 + (m - 1.0) * spread;
+        sL += tone * (1.0 - pan);
+        sR += tone * pan;
+        avgE += envs[m];
+      }
+
+      const idxL = (echoIdx - tapL + echoLen) % echoLen;
+      const idxR = (echoIdx - tapR + echoLen) % echoLen;
+      const dL = echoL[idxL];
+      const dR = echoR[idxR];
+
+      echoL[echoIdx] = softClip(sL * 0.45 + dR * fb, 0.65);
+      echoR[echoIdx] = softClip(sR * 0.45 + dL * fb, 0.65);
+      echoIdx = (echoIdx + 1) % echoLen;
+
+      lpL += lpAlpha * ((sL * dry + dL * wet) - lpL);
+      lpR += lpAlpha * ((sR * dry + dR * wet) - lpR);
+
+      const yL = softClip(lpL * outGain, 0.90);
+      const yR = softClip(lpR * outGain, 0.90);
+      outL[i] = yL;
+      outR[i] = yR;
+
+      const mono = 0.5 * (yL + yR);
+      sumSq += mono * mono;
+      const absMax = Math.max(Math.abs(yL), Math.abs(yR));
+      if (absMax > peakVal) peakVal = absMax;
+    }
+
+    lastAvgEnergy = clamp(avgE / Math.max(frames * MODE_COUNT, 1), 0.0, 1.0);
+    if (frames > 0) {
+      lastRms = clamp(Math.sqrt(sumSq / frames), 0, 1);
+      lastPeak = clamp(Math.max(peakVal, lastPeak * 0.92), 0, 0.90);
+    }
+  };
+
+  proc.connect(out || audioCtx.destination);
 
   return {
-    update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5 }) {
-      const base = Math.max(42, Math.min(660, Number.isFinite(f0) ? f0 : 110));
-      const shapedCv = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
+    update(payload = {}) {
+      const { now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, gate = 0, modAmt = 0.5, params = {} } = payload;
+      const brain = extractBrainInfluence(payload, params);
+      const cvin = extractCvinSignal(payload, params);
+      if (cvin.gate && !lastCvinGate && typeof pluckModes === 'function') pluckModes();
+      lastCvinGate = cvin.gate;
+      const bEn = brain.active ? (brain.energy - 0.5) * 0.35 : 0;
+      const bTe = brain.active ? (brain.tension - 0.5) * 0.30 : 0;
+      const bNo = brain.active ? (brain.novelty - 0.5) * 0.30 : 0;
+      const effCv0 = clamp(cv0 + cvin.value * 0.35, -1.5, 1.5);
+      const effCv1 = clamp(cv1 + (brain.active ? (brain.energy - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effCv2 = clamp(cv2 + (brain.active ? (brain.tension - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effCv3 = clamp(cv3 + (brain.active ? (brain.novelty - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effMod = clamp(modAmt + cvin.mag * 0.20 + (brain.active ? brain.energy * 0.15 : 0), 0.1, 1.5);
+      const shaped = shapeCv({ now, cv0: effCv0, cv1: effCv1, cv2: effCv2, cv3: effCv3, modAmt: effMod });
+      const pitchHz = numParam(params, ['PITCH_HZ', 'pitch_hz', 'pitchHz'], 75, 520, 196);
+      const bright = normParam(params, ['BRIGHT', 'bright'], 0.55);
+      const ringSec = normParam(params, ['RING_SEC', 'ring_sec', 'ringSec'], 0.62);
+      const detune = normParam(params, ['DETUNE', 'detune'], 0.35);
+      const space = normParam(params, ['SPACE', 'space'], 0.60);
+      const stereoW = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.80);
+      const level = clamp(normParam(params, ['LEVEL', 'level'], 0.72) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1);
 
-      const c0 = shapedCv.c0, c1 = shapedCv.c1, c2 = shapedCv.c2, c3 = shapedCv.c3;
+      smoother.setTargets({
+        pitchHz: clamp(pitchHz * Math.pow(2, shaped.c0 * 0.5 + cvin.value * 0.12), 75, 520),
+        bright: clamp(bright + 0.25 * shaped.c1 + bEn * 0.25 + cvin.mag * 0.10, 0, 1),
+        ringSec: clamp(ringSec + 0.25 * (shaped.n1 - 0.5) + bTe * 0.25, 0, 1),
+        detune: clamp(detune + 0.25 * shaped.c2 + bNo * 0.25, 0, 1),
+        space: clamp(space + 0.20 * shaped.c3 + bNo * 0.20, 0, 1),
+        stereoW: clamp(stereoW + 0.20 * (shaped.n2 - 0.5) + bNo * 0.15, 0, 1),
+        level,
+      });
 
-      const n0 = shapedCv.n0, n1 = shapedCv.n1, n2 = shapedCv.n2, n3 = shapedCv.n3;
-
-      const mAmt = Math.max(0.20, Math.min(1.40, 0.4 + shapedCv.amt * 1.6));
-const pitchShift = Math.pow(2, (cv0 * 0.78 + (n1 - 0.5) * 0.48) * mAmt);
-      const hzA = Math.max(38, Math.min(1400, base * pitchShift));
-      const hzB = Math.max(38, Math.min(2200, hzA * (1.414 + cv1 * 0.24 * mAmt)));
-
-      oscA.frequency.setTargetAtTime(hzA, now, 0.05);
-      oscB.frequency.setTargetAtTime(hzB, now, 0.06);
-
-      modOsc.frequency.setTargetAtTime(0.4 + n2 * 14.0 * mAmt, now, 0.06);
-      modGain.gain.setTargetAtTime(hzA * (0.04 + n1 * 0.45 * mAmt), now, 0.06);
-
-      const cutHz = Math.max(320, Math.min(4600, hzA * (1.15 + n2 * 5.6 * mAmt)));
-      filterA.frequency.setTargetAtTime(cutHz, now, 0.06);
-      filterA.Q.setTargetAtTime(0.9 + n1 * 7.2, now, 0.07);
-
-      filterNoise.frequency.setTargetAtTime(220 + n3 * 3800, now, 0.07);
-      toneGain.gain.setTargetAtTime(0.11 + n0 * 0.26, now, 0.07);
-      noiseGain.gain.setTargetAtTime(0.06 + n2 * 0.34, now, 0.07);
-
-      if (panNode) {
-        panNode.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, cv3 * 0.85)), now, 0.08);
+            const gateHigh = Number(gate) > 0.5;
+      if (gateHigh && !lastGateHigh) {
+        pluckModes();
       }
+      lastGateHigh = gateHigh;
 
-      delayL.delayTime.setTargetAtTime(0.05 + n3 * 0.30, now, 0.10);
-      delayR.delayTime.setTargetAtTime(0.08 + n3 * 0.38, now, 0.10);
-      fbL.gain.setTargetAtTime(0.16 + n2 * 0.38, now, 0.10);
-      fbR.gain.setTargetAtTime(0.16 + n2 * 0.38, now, 0.10);
-      wetGain.gain.setTargetAtTime(0.12 + n3 * 0.38, now, 0.10);
-
-      if (Math.abs(cv1) > 0.56 || Math.abs(cv2) > 0.64) {
-        fireTransient(audioCtx, hzA, cv1, cv2, 0.8 + 0.4 * mAmt);
+      const cvTrigHigh = Math.abs(cv2) > 0.82;
+      if (cvTrigHigh && !lastCvTrigHigh) {
+        pluckModes();
+      }
+      lastCvTrigHigh = cvTrigHigh;
+    },
+    getTelemetry() {
+      return {
+        engine: 'resonator',
+        mode0Env: Number(clamp(envs[0], 0, 1).toFixed(4)),
+        mode1Env: Number(clamp(envs[1], 0, 1).toFixed(4)),
+        mode2Env: Number(clamp(envs[2], 0, 1).toFixed(4)),
+        avgEnergy: Number(lastAvgEnergy.toFixed(4)),
+        cvOut: Number(clamp(lastAvgEnergy * 1.6 - 0.5, -1, 1).toFixed(4)),
+        gateOut: lastAvgEnergy > 0.22 ? 1 : 0,
+          analysis: {
+            rms: Number(lastRms.toFixed(4)),
+            peak: Number(lastPeak.toFixed(4)),
+          },
+      };
+    },
+    onAction(actionKey) {
+      if (actionKey === 'PLUCK' || actionKey === 'TRIG') {
+        pluckModes();
       }
     },
-    onGate({ audioCtx: ctx, f0 = 110, cv1 = 0, cv2 = 0, modAmt = 0.6 }) {
-      fireTransient(ctx, f0, cv1, cv2, 1.0 + 0.4 * (modAmt || 0.5));
+    onGate() {
+      pluckModes();
     },
     destroy() {
-      for (const s of [oscA, oscB, modOsc, noiseSrc]) {
-        try { s.stop(); s.disconnect(); } catch (_) {}
-      }
-      for (const n of [modGain, filterA, filterNoise, toneGain, noiseGain, panNode, delayL, delayR, fbL, fbR, wetGain, mixNode, masterGain]) {
-        if (n) { try { n.disconnect(); } catch (_) {} }
-      }
-    }
+      try {
+        proc.onaudioprocess = null;
+        proc.disconnect();
+      } catch (_) {}
+    },
   };
 }

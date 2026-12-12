@@ -18,6 +18,7 @@ class ControlUpdate(BaseModel):
     plasticity_rate: float | None = None
     target_energy: float | None = None
     weight_decay: float | None = None
+    node_params: dict[str, dict[str, dict[str, float]]] | None = None
 
 
 class SnapshotRequest(BaseModel):
@@ -56,6 +57,10 @@ class AutoPatchRequest(BaseModel):
     seed: int | None = None
 
 
+class CableModeRequest(BaseModel):
+    mode: str = "hybrid"
+
+
 
 class UpdateModulatorRequest(BaseModel):
     rate_hz: float | None = None
@@ -84,7 +89,7 @@ def create_app(runner) -> FastAPI:
 
     @app.get("/api/engines")
     def list_engines() -> list[dict]:
-        hidden_slugs = {"water_core", "cv_util"}
+        hidden_slugs = {"water", "water_core", "cv_util", "brain_bridge_snippet", "brain_ext_util", "tibetian_bowls"}
         items = []
         for f in sorted(ENGINES_DIR.glob("*.js")):
             if ".bak" in f.name:
@@ -121,9 +126,12 @@ def create_app(runner) -> FastAPI:
             plasticity_rate=req.plasticity_rate,
             target_energy=req.target_energy,
             weight_decay=req.weight_decay,
+            node_params=req.node_params,
         )
         if getattr(req, 'clear_macro_override', None):
             runner._macro_override = None
+        elif getattr(req, 'macro_enabled', None) is False:
+            runner._macro_override = 0.0
         elif getattr(req, 'macro_mod', None) is not None:
             runner._macro_override = max(-1.0, min(1.0, float(req.macro_mod)))
         return runner.get_status()
@@ -142,6 +150,22 @@ def create_app(runner) -> FastAPI:
             auto_patch=req.auto_patch,
         )
         return {"ok": True, "added": created, "status": runner.get_status()}
+
+    @app.post("/api/nodes/{node_id}/age")
+    async def set_node_age_route(node_id: str, request: Request) -> dict:
+        body = await request.json()
+        if not isinstance(body, dict):
+            body = {}
+        age_val = body.get("age_sec", body.get("age"))
+        delta_val = body.get("delta_sec", body.get("delta"))
+        updated = runner.set_node_age(
+            node_id=node_id,
+            age_sec=float(age_val) if age_val is not None else None,
+            delta_sec=float(delta_val) if delta_val is not None else None,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"Node '{node_id}' not found")
+        return {"ok": True, "updated_ages": updated, "status": runner.get_status()}
 
     @app.post("/api/nodes/{node_id}/engine")
     def set_node_engine(node_id: str, req: NodeEngineRequest) -> dict:
@@ -180,6 +204,18 @@ def create_app(runner) -> FastAPI:
             seed=req.seed,
         )
         return {"ok": True, "result": result, "status": runner.get_status()}
+
+    @app.get("/api/cables/mode")
+    def get_cables_mode() -> dict:
+        return {"ok": True, "mode": runner.get_cable_control_mode()}
+
+    @app.post("/api/cables/mode")
+    def set_cables_mode(req: CableModeRequest) -> dict:
+        try:
+            mode = runner.set_cable_control_mode(req.mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "mode": mode, "status": runner.get_status()}
 
     @app.post("/api/cables/{index}/toggle")
     def toggle_cable(index: int) -> dict:
@@ -251,6 +287,19 @@ def create_app(runner) -> FastAPI:
         return {"ok": True, "id": snap_id}
 
 
+    @app.get("/api/mixer")
+    def api_get_mixer() -> dict:
+        st = dict(getattr(runner, "_mixer_state", {}) or {})
+        return {"ok": True, "mixer_state": st}
+
+    @app.post("/api/mixer")
+    async def api_post_mixer(request: Request) -> dict:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            payload = {}
+        st = runner.update_mixer_state(payload) if hasattr(runner, "update_mixer_state") else payload
+        return {"ok": True, "mixer_state": st}
+
     @app.post("/api/bio/settings")
     async def api_bio_settings(request: Request):
         payload = await request.json()
@@ -301,6 +350,20 @@ def create_app(runner) -> FastAPI:
             res = {"goal_profile": goal, "error": str(exc)}
         return {"ok": True, **res}
 
+    @app.post("/api/brain/telemetry")
+    async def api_brain_telemetry(request: Request) -> dict:
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                payload = {}
+            if hasattr(runner, "ingest_browser_audio_telemetry"):
+                runner.ingest_browser_audio_telemetry(payload)
+            else:
+                setattr(runner, "_browser_audio_telemetry", payload)
+        except Exception:
+            pass
+        return {"ok": True}
+
     @app.post("/api/brain/mode")
     async def api_brain_mode(request: Request) -> dict:
         payload = await request.json()
@@ -314,6 +377,31 @@ def create_app(runner) -> FastAPI:
         except Exception as exc:
             res = {"mode": mode, "error": str(exc)}
         return {"ok": True, **res}
+
+    async def api_brain_mode(request: Request) -> dict:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            payload = {}
+        mode = str(payload.get("mode", "co-pilot"))
+        if hasattr(runner, "brain_bridge"):
+            runner.brain_bridge.set_mode(mode)
+        try:
+            res = _brain_http_post("/api/mode", {"mode": mode})
+        except Exception as exc:
+            res = {"mode": mode, "error": str(exc)}
+        return {"ok": True, **res}
+
+    
+    @app.post("/api/brain/command")
+    async def api_brain_command(request: Request) -> dict:
+        body = await request.json()
+        if not isinstance(body, dict):
+            return {"ok": False, "error": "Invalid JSON body"}
+        force = bool(body.get("force", True))
+        if hasattr(runner, "brain_bridge"):
+            runner.brain_bridge._apply_control(body)
+        res = runner.apply_brain_control_commands(body, force=force) if hasattr(runner, "apply_brain_control_commands") else {"applied": 0}
+        return {"ok": True, "result": res, "status": runner.get_status()}
 
     @app.get("/api/brain/cells")
     def api_brain_cells() -> dict:

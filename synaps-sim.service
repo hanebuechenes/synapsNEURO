@@ -4,8 +4,8 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/opt/synapsNeuro
-ExecStart=/opt/synapsNeuro/.venv/bin/python /opt/synapsNeuro/service.py
+WorkingDirectory=/opt/synapsNEURO
+ExecStart=/opt/synapsNEURO/.venv/bin/python /opt/synapsNEURO/service.py
 Restart=always
 RestartSec=3
 

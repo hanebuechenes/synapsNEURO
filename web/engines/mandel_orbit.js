@@ -3,7 +3,7 @@ import { createCvShaper, createParamSmoother } from './cv_util.js';
 // Grobe Portierung von mandel_orbit.cpp ins 3D-Raum- & Atmosphären-Setup:
 // Komplexe Orbit-Trajektorien, Oberton-Schimmer, Escape-Funken & 3D-Ortung (ITD/ILD/Space).
 const TWO_PI = Math.PI * 2;
-const PARAM_KEYS = ['baseHz', 'orbitSpd', 'cSpace', 'fractHarm', 'space', 'stereoW', 'level'];
+const PARAM_KEYS = ['baseHz', 'orbitSpd', 'cSpace', 'fractHarm', 'escapeDec', 'lpCutoff', 'echoFb', 'space', 'stereoW', 'level'];
 
 function clamp(v, lo, hi) {
   if (!Number.isFinite(v)) return lo;
@@ -72,10 +72,51 @@ function normParam(params, keys, fallbackNorm) {
   return clamp(s, 0, 1);
 }
 
+function resolveParam(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) if (k in params && params[k] != null && params[k] !== '') return params[k];
+  const low = Object.fromEntries(Object.entries(params).map(([k, v]) => [k.toLowerCase(), v]));
+  for (const k of keys) { const lk = k.toLowerCase(); if (lk in low && low[lk] != null && low[lk] !== '') return low[lk]; }
+  return undefined;
+}
+function extractBrainInfluence(payload, params) {
+  const raw = (payload && (payload.brain || payload.brainState)) || (params && (params.brain || params._brain)) ||
+    (payload && payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) || null;
+  const e = resolveParam(params, ['BRAIN_ENERGY', 'brain_energy', 'coherence']);
+  const t = resolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = resolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
+  const b = raw && typeof raw === 'object' ? raw : {};
+  return {
+    active: Boolean(raw || e !== undefined || t !== undefined || n !== undefined),
+    energy: clamp(Number(b.energy ?? b.coherence ?? e ?? 0.5), 0, 1),
+    tension: clamp(Number(b.tension ?? b.stagnation ?? b.flux_trend ?? t ?? 0.5), 0, 1),
+    novelty: clamp(Number(b.novelty ?? b.reward ?? n ?? 0.5), 0, 1),
+  };
+}
+function extractCvinSignal(payload, params) {
+  const rcv = (payload && (payload.cvin ?? payload.cvIn)) ?? resolveParam(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) val = clamp(Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv, -1.5, 1.5);
+  else if (typeof rcv === 'string' && rcv.trim()) { const x = Number(rcv); if (Number.isFinite(x)) val = clamp(Math.abs(x) > 1.5 ? x / 5.0 : x, -1.5, 1.5); }
+  else if (rcv && typeof rcv === 'object') val = clamp(Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0, -1.5, 1.5);
+  const rg = (payload && (payload.cvinGate ?? payload.cvInGate)) ?? resolveParam(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+  const gate = typeof rg === 'boolean' ? rg : typeof rg === 'number' ? rg > 0.5 :
+    typeof rg === 'string' ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase()) : Math.abs(val) > 0.72;
+  return { value: val, mag: clamp(Math.abs(val), 0, 1.5), gate };
+}
+
 export function createEngine({ audioCtx, out }) {
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1.0 / sr;
   const shapeCv = createCvShaper({ slewSec: 0.03, depth: 0.30, maxLfoHz: 1.5 });
+
+  let lastCvinGate = false;
+  let lastGateHigh = false;
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
 
   const smoother = createParamSmoother(
     {
@@ -83,14 +124,17 @@ export function createEngine({ audioCtx, out }) {
       orbitSpd: 0.52,
       cSpace: 0.62,
       fractHarm: 0.68,
+      escapeDec: 0.45,
+      lpCutoff: 2200,
+      echoFb: 0.44,
       space: 0.72,
       stereoW: 0.86,
-      level: 0.72,
+      level: 0.74,
     },
     0.012
   );
 
-  const bufSize = 1024;
+  const bufSize = 2048;
   const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
 
   const echoLen = Math.max(24576, Math.floor(sr * 1.65));
@@ -142,6 +186,9 @@ export function createEngine({ audioCtx, out }) {
     const spdNorm = clamp(smoother.get('orbitSpd'), 0.0, 1.0);
     const cSpaceNorm = clamp(smoother.get('cSpace'), 0.0, 1.0);
     const harmNorm = clamp(smoother.get('fractHarm'), 0.0, 1.0);
+    const escapeDecNorm = clamp(smoother.get('escapeDec'), 0.0, 1.0);
+    const lpCutoffHz = clamp(smoother.get('lpCutoff'), 350.0, 4600.0);
+    const echoFbNorm = clamp(smoother.get('echoFb'), 0.0, 1.0);
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
@@ -181,16 +228,16 @@ export function createEngine({ audioCtx, out }) {
     const harmIncL = TWO_PI * clamp(freqL * (1.5 + 1.25 * radNorm), 80.0, 4400.0) * invSr;
     const harmIncR = TWO_PI * clamp(freqR * (2.0 + 1.50 * (1.0 - radNorm)), 80.0, 4400.0) * invSr;
 
-    const escDecay = Math.exp(-blockSec / 0.14);
-    const lpAlpha = clamp(TWO_PI * (1100.0 + 2600.0 * (0.35 + 0.65 * radNorm)) * invSr, 0.015, 0.82);
+    const escDecay = Math.exp(-blockSec / (0.05 + 0.32 * escapeDecNorm));
+    const lpAlpha = clamp(TWO_PI * clamp(lpCutoffHz * (0.55 + 0.75 * radNorm), 220.0, 5600.0) * invSr, 0.015, 0.82);
 
     const tapL = Math.floor(clamp(sr * (0.13 + 0.22 * spaceNorm + 0.03 * slowA), 64, echoLen - 32));
     const tapR = Math.floor(clamp(sr * (0.21 + 0.28 * spaceNorm - 0.03 * slowB), 64, echoLen - 32));
-    const fb = clamp(0.26 + 0.36 * spaceNorm, 0.0, 0.62);
+    const fb = clamp(0.14 + 0.22 * spaceNorm + 0.30 * echoFbNorm, 0.0, 0.64);
     const wet = clamp(0.22 + 0.42 * spaceNorm, 0.0, 0.62);
     const dry = 1.0 - 0.30 * wet;
     const spread = 0.25 + 0.45 * stereoNorm;
-    const outGain = Math.pow(levelNorm, 0.72) * 0.75;
+    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
 
     const az = clamp(sparkAz * (0.25 + 0.75 * stereoNorm), -1.0, 1.0);
     const elev = 1.0 + sparkEl * 0.14 * stereoNorm;
@@ -236,36 +283,91 @@ export function createEngine({ audioCtx, out }) {
       lpL += lpAlpha * (sL * dry + dL * wet - lpL);
       lpR += lpAlpha * (sR * dry + dR * wet - lpR);
 
-      outL[i] = softClip(lpL * outGain, 0.75);
-      outR[i] = softClip(lpR * outGain, 0.75);
+      const sOutL = softClip(lpL * outGain, 0.90);
+      const sOutR = softClip(lpR * outGain, 0.90);
+      outL[i] = sOutL;
+      outR[i] = sOutR;
+
+      const monoS = 0.5 * (sOutL + sOutR);
+      rmsAcc += monoS * monoS;
+      const absS = Math.max(Math.abs(sOutL), Math.abs(sOutR));
+      if (absS > peakHold) peakHold = absS;
+    }
+
+    if (frames > 0) {
+      analysisRms = clamp(Math.sqrt(rmsAcc / frames), 0, 1);
+      analysisPeak = clamp(Math.max(peakHold, analysisPeak * 0.92), 0, 1);
+      rmsAcc = 0.0;
+      peakHold *= 0.85;
     }
   };
 
   proc.connect(out);
 
   return {
-    update({ now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
-      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt: clamp(modAmt * 0.25, 0, 0.3) });
+    update(payload = {}) {
+      const { now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, gate = 0, modAmt = 0.5, params = {} } = payload;
+      const brain = extractBrainInfluence(payload, params);
+      const cvin = extractCvinSignal(payload, params);
+      if (cvin.gate && !lastCvinGate && typeof stepOrbitSeed === 'function') {
+        stepOrbitSeed(clamp(0.85 + cvin.mag * 0.35, 0.5, 1.35));
+      }
+      lastCvinGate = cvin.gate;
+      const bEn = brain.active ? (brain.energy - 0.5) * 0.35 : 0;
+      const bTe = brain.active ? (brain.tension - 0.5) * 0.30 : 0;
+      const bNo = brain.active ? (brain.novelty - 0.5) * 0.30 : 0;
+      const effCv0 = clamp(cv0 + cvin.value * 0.35, -1.5, 1.5);
+      const effCv1 = clamp(cv1 + (brain.active ? (brain.energy - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effCv2 = clamp(cv2 + (brain.active ? (brain.tension - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effCv3 = clamp(cv3 + (brain.active ? (brain.novelty - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effMod = clamp((modAmt + cvin.mag * 0.15 + (brain.active ? brain.energy * 0.10 : 0)) * 0.25, 0, 0.35);
+      const shaped = shapeCv({ now, cv0: effCv0, cv1: effCv1, cv2: effCv2, cv3: effCv3, modAmt: effMod });
       smoother.setTargets({
         baseHz: clamp(
           numParam(params, ['BASE_HZ', 'base_hz', 'baseHz'], 65, 440, 130) *
-            Math.pow(2, clamp(cv0 * 0.18 * shaped.amt, -0.3, 0.3)),
+            Math.pow(2, clamp(effCv0 * 0.18 * shaped.amt + cvin.value * 0.12, -0.35, 0.35)),
           65,
           440
         ),
-        orbitSpd: clamp(normParam(params, ['ORBIT_SPD', 'orbit_spd', 'orbitSpd'], 0.52) + 0.08 * (shaped.n1 - 0.5), 0, 1),
-        cSpace: clamp(normParam(params, ['C_SPACE', 'c_space', 'cSpace'], 0.62) + 0.08 * (shaped.n2 - 0.5), 0, 1),
-        fractHarm: clamp(normParam(params, ['FRACT_HARM', 'fract_harm', 'fractHarm'], 0.68) + 0.08 * (shaped.n3 - 0.5), 0, 1),
-        space: normParam(params, ['SPACE', 'space'], 0.72),
-        stereoW: normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.86),
-        level: normParam(params, ['LEVEL', 'level'], 0.72),
+        orbitSpd: clamp(normParam(params, ['ORBIT_SPD', 'orbit_spd', 'orbitSpd'], 0.52) + 0.08 * (shaped.n1 - 0.5) + bEn * 0.25 + cvin.mag * 0.10, 0, 1),
+        cSpace: clamp(normParam(params, ['C_SPACE', 'c_space', 'cSpace'], 0.62) + 0.08 * (shaped.n2 - 0.5) + bNo * 0.25, 0, 1),
+        fractHarm: clamp(normParam(params, ['FRACT_HARM', 'fract_harm', 'fractHarm'], 0.68) + 0.08 * (shaped.n3 - 0.5) + bTe * 0.25, 0, 1),
+        escapeDec: clamp(normParam(params, ['ESCAPE_DEC', 'escape_dec', 'escapeDec'], 0.45) + cv2 * 0.10 + bTe * 0.10, 0, 1),
+        lpCutoff: clamp(numParam(params, ['LP_CUTOFF', 'lp_cutoff', 'lpCutoff'], 350, 4600, 2200) * (1.0 + bEn * 0.20), 350, 4600),
+        echoFb: clamp(normParam(params, ['ECHO_FB', 'echo_fb', 'echoFb'], 0.44) + bNo * 0.10, 0, 1),
+        space: clamp(normParam(params, ['SPACE', 'space'], 0.72) + bNo * 0.20, 0, 1),
+        stereoW: clamp(normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.86) + bNo * 0.15, 0, 1),
+        level: clamp(normParam(params, ['LEVEL', 'level'], 0.74) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1),
       });
-      if (Math.abs(cv1) > 0.82) {
+
+      const gateHigh = Number(gate) > 0.5 || Boolean(cvin.gate);
+      if (gateHigh && !lastGateHigh) {
+        stepOrbitSeed(randRange(0.80, 1.2));
+      }
+      lastGateHigh = gateHigh;
+
+      if (Math.abs(effCv1) > 0.82) {
         stepOrbitSeed(randRange(0.75, 1.15));
       }
     },
+    getTelemetry() {
+      return {
+        engine: 'mandel_orbit',
+        zx: Number(zx.toFixed(4)),
+        zy: Number(zy.toFixed(4)),
+        escapeEnv: Number(clamp(escapeEnv, 0, 1).toFixed(4)),
+        analysis: {
+          rms: Number(analysisRms.toFixed(4)),
+          peak: Number(analysisPeak.toFixed(4)),
+          escapeEnv: Number(clamp(escapeEnv, 0, 1).toFixed(4)),
+        },
+        cvOut: Number(clamp(zx * 0.55 + escapeEnv * 0.45, -1, 1).toFixed(4)),
+        gateOut: escapeEnv > 0.5 ? 1 : 0,
+      };
+    },
     onAction(actionKey) {
-      if (actionKey === 'ORBIT_TRG' || actionKey === 'ORBIT') {
+      const k = String(actionKey || '').trim().toUpperCase();
+      if (!k || k === 'ORBIT_TRG' || k === 'ORBIT' || k === 'PULSE' || k === 'TRIG' || k === 'FILL' || k === 'SWELL' || k === 'SHIFT') {
         stepOrbitSeed(randRange(0.85, 1.25));
       }
     },

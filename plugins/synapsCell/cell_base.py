@@ -8,6 +8,7 @@ class SynapsCell(ABC):
     def __init__(self, cell_id: str, role: str) -> None:
         self.cell_id = cell_id
         self.role = role
+        self.engine: str = str(role)
 
     @abstractmethod
     def capabilities(self) -> dict[str, Any]:

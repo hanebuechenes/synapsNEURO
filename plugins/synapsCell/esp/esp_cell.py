@@ -29,6 +29,7 @@ class SynapsEspCell(SynapsCell):
         return {
             "cell_id": self.cell_id,
             "role": self.role,
+            "engine": getattr(self, "engine", self.role),
             "transport": self.transport,
             "udp_active": self.udp is not None,
             "inputs": ["cv_1", "cv_2", "trig_1"],
@@ -39,6 +40,7 @@ class SynapsEspCell(SynapsCell):
         return {
             "node_id": self.cell_id,
             "role": self.role,
+            "engine": getattr(self, "engine", self.role),
             "out_rms": self.last_rms,
             "saturation": self.last_saturation,
             "activity": 1.0 if self.last_rms > 0.01 else 0.1,
@@ -46,11 +48,24 @@ class SynapsEspCell(SynapsCell):
         }
 
     def apply_control(self, control: dict[str, Any]) -> None:
+        raw_biases = control.get("engine_biases")
+        engine_biases = raw_biases if isinstance(raw_biases, dict) else {}
+        eng_name = str(getattr(self, "engine", self.role))
+        fallback_bias = control.get("engine_bias", 0.0)
+        try:
+            cell_engine_bias = float(engine_biases.get(eng_name, fallback_bias) or 0.0)
+        except (TypeError, ValueError):
+            cell_engine_bias = 0.0
+        cell_engine_bias = max(-0.25, min(0.25, cell_engine_bias))
+
         if self.udp is not None:
             self.udp.send({
                 "cell_id": self.cell_id,
                 "role": self.role,
+                "engine": eng_name,
                 "goal_profile": control.get("goal_profile"),
                 "mode": control.get("mode"),
                 "master_gain_trim": control.get("master_gain_trim", 0.0),
+                "engine_bias": round(cell_engine_bias, 4),
+                "engine_biases": engine_biases,
             })

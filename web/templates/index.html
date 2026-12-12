@@ -339,8 +339,17 @@
       color: var(--accent, #38bdf8);
       font-weight: 700;
     }
-</style>
+
+    [id*='db'], .db-val, .meter-db { white-space: nowrap !important; min-width: 68px; text-align: right; font-variant-numeric: tabular-nums; }
+  </style>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%2338bdf8'/></svg>"/>
+
+<style id="synaps-nowrap-cv-fix">
+  [id^="pout_"], .cv-val, .cv-value, .param-val, .node-cv, .node-card span, .node-card small {
+    white-space: nowrap !important;
+  }
+</style>
+
 </head>
 <body>
   <header>
@@ -372,8 +381,8 @@
 
     <div style="display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center;">
       <button id="audioToggleBtn" onclick="toggleAudio()">Mixer starten</button>
-      <label style="font-size:0.86rem; color:var(--muted);">Master: <input id="audioVol" type="range" min="0" max="1.0" step="0.01" value="0.45" oninput="updateMixerParams()" style="width:105px"/><span id="audioVolVal" style="font-family:monospace; margin-left:4px;">0.45</span></label>
-      <label style="font-size:0.86rem; color:var(--muted);">Boost: <input id="audioBoost" type="range" min="0.5" max="3.0" step="0.05" value="1.60" oninput="updateMixerParams()" style="width:95px"/><span id="audioBoostVal" style="font-family:monospace; margin-left:4px;">1.60x</span></label>
+      <label style="font-size:0.86rem; color:var(--muted);">Master: <input id="audioVol" type="range" min="0" max="1.0" step="0.01" value="0.68" oninput="updateMixerParams()" style="width:105px"/><span id="audioVolVal" style="font-family:monospace; margin-left:4px;">0.68</span></label>
+      <label style="font-size:0.86rem; color:var(--muted);">Boost: <input id="audioBoost" type="range" min="0.5" max="3.0" step="0.05" value="1.25" oninput="updateMixerParams()" style="width:95px"/><span id="audioBoostVal" style="font-family:monospace; margin-left:4px;">1.25x</span></label>
       <label style="font-size:0.86rem; color:var(--muted);">Basis-Hz: <input id="audioBaseHz" type="number" min="35" max="880" step="5" value="110" onchange="updateMixerParams()" style="width:76px"/></label>
       <label style="font-size:0.86rem; color:var(--muted);">CV-Mod: <input id="audioCvMod" type="range" min="0" max="2.5" step="0.05" value="1.0" oninput="updateMixerParams()" style="width:95px"/><span id="audioCvModVal" style="font-family:monospace; margin-left:4px;">1.00</span></label>
       <button id="autoNormBtn" onclick="toggleAutoNormalizer()" style="padding:4px 9px; font-size:0.78rem;">Auto-Norm: AN</button>
@@ -500,6 +509,13 @@
     </div>
     <div style="display:flex; flex-wrap:wrap; gap:10px 12px; align-items:center; margin-top:10px; padding-top:10px; border-top:1px solid #222f40;">
       <strong style="font-size:0.86rem;">Auto-Patch:</strong>
+      <label style="font-size:0.85rem; color:var(--muted);">Steuerung:
+        <select id="cableControlMode" onchange="setCableControlMode(this.value)">
+          <option value="local">Lokal (kein Brain-Eingriff)</option>
+          <option value="hybrid" selected>Hybrid (Optimum: sanft)</option>
+          <option value="brain">Brain-gesteuert</option>
+        </select>
+      </label>
       <label style="font-size:0.85rem; color:var(--muted);">Methode:
         <select id="autoPatchMethod">
           <option value="random_mesh">Random Mesh (Uniform)</option>
@@ -707,19 +723,21 @@
     }
     window.setEspNodesEngine = setEspNodesEngine;
 
-    let macroOverrideActive = false;
+    let macroOverrideActive = true;
     let macroOverrideVal = 0;
 
     function applyLocalMacroState(val, active) {
       macroOverrideActive = !!active;
       macroOverrideVal = active ? Math.max(-1, Math.min(1, Number(val) || 0)) : 0;
       if (latestStatus && typeof latestStatus === 'object') {
-        latestStatus.macro_mod = active ? macroOverrideVal : 0;
-        latestStatus.macro_override = active;
+        if (macroOverrideActive) {
+          latestStatus.macro_mod = macroOverrideVal;
+        }
+        latestStatus.macro_override = macroOverrideActive;
       }
       const inp = document.getElementById('overviewMacroInput');
       if (inp && document.activeElement !== inp) {
-        inp.value = macroOverrideVal.toFixed(3);
+        inp.value = (macroOverrideActive ? macroOverrideVal : Number((latestStatus && latestStatus.macro_mod) || 0)).toFixed(3);
       }
     }
 
@@ -738,7 +756,7 @@
             macro_enabled: true
           })
         });
-      } catch (_) {}
+      } catch (err) { console.error('[DBG setNodeEngineParam err]', err); }
       if (typeof refresh === 'function') await refresh();
       applyLocalMacroState(clamped, true);
     }
@@ -794,6 +812,7 @@
         }
         const macroVal = Number(st.macro_mod || 0).toFixed(3);
         const phaseTxt = String(st.phase || 'ruhig').toUpperCase();
+        const modeTxt = macroOverrideActive ? (macroOverrideVal === 0 ? 'AUS (0)' : 'MANUELL') : 'AUTO';
 
         const engineCounts = {};
         for (const [nid, n] of Object.entries(nodes)) {
@@ -859,7 +878,7 @@
                 <div style="color:var(--muted); font-size:0.74rem;">Coordinator-Phase &amp; Makro-Wert (-1..+1)</div>
               </div>
               <span style="font-family:monospace; font-size:0.76rem; padding:2px 7px; border-radius:999px; border:1px solid rgba(34,197,94,0.45); color:#86efac;">
-                ${phaseTxt} (${macroVal})
+                ${phaseTxt} · ${modeTxt} (${macroVal})
               </span>
             </div>
             <div class="mod-pill-actions">
@@ -890,6 +909,7 @@
       { id: 'subterranea', label: 'Subterranea' }
     ];
     const moduleCache = {};
+    const pendingEngineImports = {};
     const failedEngineCache = new Set();
 
     // Multi-Node Audio Mixer State
@@ -901,7 +921,7 @@
     let vuAnalyserR = null;
     let vuBufL = null;
     let vuBufR = null;
-    let masterBoost = 1.45;
+    let masterBoost = 1.25;
     let autoNormEnabled = false;
     let autoNormGain = 1.0;
     let peakHoldL = 0;
@@ -980,20 +1000,64 @@
 
     }
     async function getEngineFactory(engineName) {
-      if (moduleCache[engineName]) return moduleCache[engineName];
-      const mod = await import(`/engines/${encodeURIComponent(engineName)}.js?v=${Date.now()}`);
-      moduleCache[engineName] = mod.createEngine;
-      return mod.createEngine;
-
+      if (moduleCache[engineName]) {
+        return moduleCache[engineName];
+      }
+      if (pendingEngineImports[engineName]) {
+        return pendingEngineImports[engineName];
+      }
+      pendingEngineImports[engineName] = (async () => {
+        const url = `/engines/${encodeURIComponent(engineName)}.js?v=${Date.now()}`;
+        try {
+          const mod = await import(url);
+          if (!mod || typeof mod.createEngine !== 'function') {
+            throw new Error(`Engine ${engineName} exports no createEngine()`);
+          }
+          moduleCache[engineName] = mod.createEngine;
+          failedEngineCache.delete(engineName);
+          return mod.createEngine;
+        } catch (_) {
+          const retryUrl = `/engines/${encodeURIComponent(engineName)}.js?v=${Date.now()}_r`;
+          const mod = await import(retryUrl);
+          if (!mod || typeof mod.createEngine !== 'function') {
+            throw new Error(`Engine ${engineName} retry failed`);
+          }
+          moduleCache[engineName] = mod.createEngine;
+          failedEngineCache.delete(engineName);
+          return mod.createEngine;
+        } finally {
+          delete pendingEngineImports[engineName];
+        }
+      })();
+      return pendingEngineImports[engineName];
     }
-    function destroyNodeAudio(nid) {
+    function destroyNodeAudio(nid, opts = {}) {
       const entry = nodeAudioMap[nid];
       if (!entry) return;
-      try { if (entry.inst && typeof entry.inst.destroy === 'function') entry.inst.destroy(); } catch (_) {}
-      try { if (entry.subBus) entry.subBus.disconnect(); } catch (_) {}
-      try { if (entry.channelGain) entry.channelGain.disconnect(); } catch (_) {}
       delete nodeAudioMap[nid];
 
+      const fadeSec = Number.isFinite(opts.fadeSec) ? Math.max(0.05, opts.fadeSec) : 0.85;
+      const ctx = (typeof audioCtx !== 'undefined' && audioCtx) ? audioCtx : null;
+      const now = ctx ? ctx.currentTime : 0;
+
+      const teardown = () => {
+        try { if (entry.inst && typeof entry.inst.destroy === 'function') entry.inst.destroy(); } catch (_) {}
+        try { if (entry.subBus) entry.subBus.disconnect(); } catch (_) {}
+        try { if (entry.channelGain) entry.channelGain.disconnect(); } catch (_) {}
+      };
+
+      if (!ctx || !entry.channelGain) {
+        teardown();
+        return;
+      }
+
+      try {
+        entry.channelGain.gain.cancelScheduledValues(now);
+        entry.channelGain.gain.setValueAtTime(Math.max(0.0001, entry.channelGain.gain.value || 0.0001), now);
+        entry.channelGain.gain.setTargetAtTime(0.0001, now, fadeSec / 3.5);
+      } catch (_) {}
+
+      setTimeout(teardown, Math.ceil(fadeSec * 1000) + 120);
     }
     async function ensureNodeAudio(nid, engineName) {
       if (!audioCtx || !sumBus) return;
@@ -1004,8 +1068,8 @@
       const channelGain = audioCtx.createGain();
       const subBus = audioCtx.createGain();
       const savedCh = savedMixerState.channels?.[nid];
-      const prevLvl = existing ? existing.level : (savedCh?.level ?? 0.7);
-      const prevMute = existing ? existing.mute : Boolean(savedCh?.mute);
+      const prevLvl = existing ? existing.level : (savedCh?.level ?? 0.85);
+      const prevMute = false;
 
       channelGain.gain.value = prevMute ? 0.0 : prevLvl;
       subBus.gain.value = 1.0;
@@ -1023,11 +1087,17 @@
       };
 
       try {
+        channelGain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
         const factory = await getEngineFactory(engineName);
         if (!factory) return;
         if (!nodeAudioMap[nid] || nodeAudioMap[nid].engineName !== engineName) return;
         const inst = factory({ audioCtx, out: subBus, makeNoiseBuffer });
         nodeAudioMap[nid].inst = inst;
+        const targetLvl = prevMute ? 0.0 : (Number.isFinite(prevLvl) ? prevLvl : 0.7);
+        const tNow = audioCtx.currentTime;
+        channelGain.gain.cancelScheduledValues(tNow);
+        channelGain.gain.setValueAtTime(0.0001, tNow);
+        channelGain.gain.setTargetAtTime(Math.max(0.5, targetLvl), tNow, 0.02);
       } catch (err) {
         console.error('Fehler beim Laden der Node-Engine:', nid, engineName, err);
       }
@@ -1129,7 +1199,91 @@
       persistMixerState();
     }
 
-    function updateVuAndTelemetry(normScale = 1.0, activeCount = 0) {
+    
+        window.__synapsEngineTelemetry = window.__synapsEngineTelemetry || {};
+        window.__synapsAudioTelemetry = window.__synapsAudioTelemetry || {
+          ts: 0,
+          master: { rms: 0, peak: 0, dynamicRange: 0, clipCount: 0, stereoBalance: 0, activeNodes: 0 },
+          engines: {}
+        };
+        const __telDynHist = [];
+
+        function recordEngineTelemetry(nid, engName, inst, res) {
+          try {
+            let t = (res && typeof res === 'object' && res.telemetry) ? res.telemetry : null;
+            if (!t && inst && typeof inst.getTelemetry === 'function') {
+              t = inst.getTelemetry();
+            }
+            if (!t || typeof t !== 'object') return;
+            window.__synapsEngineTelemetry[nid] = {
+              nodeId: nid,
+              engine: engName || '',
+              rms: Number(t.rms) || 0,
+              peak: Number(t.peak) || 0,
+              clipCount: Number(t.clipCount) || 0,
+              bands: t.bands || { low: 0.33, mid: 0.34, high: 0.33 },
+              panBalance: Number(t.panBalance) || 0,
+              eventDensity: Number(t.eventDensity) || 0,
+              updatedAt: Number(t.updatedAt) || (performance.now() / 1000)
+            };
+          } catch (_) {}
+        }
+
+        function publishCombinedAudioTelemetry(nowSec, knownCount) {
+          try {
+            const vuLEl = document.getElementById('vuDbL');
+            const vuREl = document.getElementById('vuDbR');
+            const clipEl = document.getElementById('vuClipBadge');
+            const dbToLin = (txt) => {
+              const m = String(txt || '').match(/-?\d+(?:\.\d+)?/);
+              if (!m) return 0;
+              const v = Number(m[0]);
+              return Number.isFinite(v) ? Math.min(1.5, Math.max(0, Math.pow(10, v / 20))) : 0;
+            };
+            const linL = dbToLin(vuLEl && vuLEl.textContent);
+            const linR = dbToLin(vuREl && vuREl.textContent);
+            const masterRms = 0.5 * (linL + linR);
+            const masterPeak = Math.max(linL, linR);
+            const clipMatch = String((clipEl && clipEl.textContent) || '').match(/\((\d+)\)/);
+            const clipCount = clipMatch ? Number(clipMatch[1]) || 0 : 0;
+            const stereoBalance = (linL + linR) > 1e-5 ? (linR - linL) / (linL + linR) : 0;
+
+            __telDynHist.push(masterRms);
+            if (__telDynHist.length > 60) __telDynHist.shift();
+            let minR = Infinity, maxR = 0;
+            for (let k = 0; k < __telDynHist.length; k++) {
+              const r = __telDynHist[k];
+              if (r < minR) minR = r;
+              if (r > maxR) maxR = r;
+            }
+            const dynamicRange = (__telDynHist.length > 1 && Number.isFinite(minR))
+              ? Math.max(0, maxR - minR)
+              : 0;
+
+            const activeEngines = {};
+            const nowPerf = performance.now() / 1000;
+            for (const [k, v] of Object.entries(window.__synapsEngineTelemetry || {})) {
+              if (v && (nowPerf - (v.updatedAt || 0)) < 5.0) {
+                activeEngines[k] = v;
+              }
+            }
+
+            window.__synapsAudioTelemetry = {
+              ts: Number(nowSec) || nowPerf,
+              master: {
+                rms: Number(masterRms.toFixed(4)),
+                peak: Number(masterPeak.toFixed(4)),
+                dynamicRange: Number(dynamicRange.toFixed(4)),
+                clipCount,
+                stereoBalance: Number(stereoBalance.toFixed(3)),
+                activeNodes: Number(knownCount) || 0
+              },
+              engines: activeEngines
+            };
+          } catch (_) {}
+        }
+
+        function updateVuAndTelemetry(normScale = 1.0, activeCount = 0) {
       const { peakL, peakR, dbL, dbR } = sampleVuLevels();
       const pctL = Math.max(0, Math.min(100, peakL * 100));
       const pctR = Math.max(0, Math.min(100, peakR * 100));
@@ -1331,6 +1485,7 @@
       if (!autoNormEnabled) autoNormGain = 1.0;
       const btn = document.getElementById('autoNormBtn');
       if (btn) btn.textContent = autoNormEnabled ? 'Auto-Norm: AN' : 'Auto-Norm: AUS';
+      if (typeof persistMixerState === 'function') persistMixerState();
     }
     window.toggleAutoNormalizer = toggleAutoNormalizer;
 
@@ -1397,6 +1552,9 @@
                 }
 
                 const engName = entry.latestNode.engine || 'water_esp';
+                if (entry._lastEngine && entry._lastEngine !== engName) {
+                  destroyNodeAudio(entry.nid);
+                }
                 if (entry._lastEngine && entry._lastEngine !== engName && entry.channelGain) {
                   const baseLvl = entry.mute ? 0.0 : (Number.isFinite(entry.level) ? entry.level : 0.7);
                   smoothParam(entry.channelGain.gain, baseLvl * 0.1, now, 0.025);
@@ -1407,7 +1565,7 @@
                 if (!entry._spawnFaded && entry.channelGain) {
                   const baseLvl = entry.mute ? 0.0 : (Number.isFinite(entry.level) ? entry.level : 0.7);
                   entry.channelGain.gain.setValueAtTime(0.0001, now);
-                  smoothParam(entry.channelGain.gain, baseLvl, now, 0.075);
+                  smoothParam(entry.channelGain.gain, baseLvl, now, 0.45);
                   entry._spawnFaded = true;
                 }
 
@@ -1418,7 +1576,12 @@
                 const f0 = baseHz * Math.pow(2, cv0 * 0.85);
 
               if (typeof entry.inst.update === 'function') {
-                entry.inst.update({
+                const engParams = getNodeEngineParams(entry.nid, engName);
+                const rawCvin = (engParams && (engParams.CVIN ?? engParams.cvin ?? engParams.cv_in)) ??
+                  (entry.latestNode && (entry.latestNode.cvin ?? entry.latestNode.cv_in)) ?? 0;
+                const rawGate = (engParams && (engParams.CVIN_GATE ?? engParams.cvin_gate ?? engParams.cvinGate)) ??
+                  (entry.latestNode && (entry.latestNode.cvin_gate ?? entry.latestNode.cvinGate));
+                const __engRes = entry.inst.update({
                   now,
                   f0,
                   cv0,
@@ -1426,11 +1589,15 @@
                   cv2,
                   cv3,
                   modAmt,
-                  params: getNodeEngineParams(entry.nid, engName),
+                  brain: window.__synapsBrainState || null,
+                  cvin: rawCvin,
+                  cvinGate: rawGate,
+                  params: engParams,
                   nodeId: entry.nid,
                   nodeData: entry.latestNode,
                   statusData: entry.latestStatus
                 });
+                recordEngineTelemetry(entry.nid, engName, entry.inst, __engRes);
               }
             }
 
@@ -1440,6 +1607,7 @@
             }
             const knownCount = Math.max(activeEntries.length, Object.keys(nodeAudioMap).length);
             updateVuAndTelemetry(normScale, knownCount);
+            publishCombinedAudioTelemetry(now, knownCount);
             updateAutoNormalizer(dtSec, knownCount > 0);
           } else {
             updateVuAndTelemetry(1.0, Object.keys(nodeAudioMap).length);
@@ -1499,19 +1667,123 @@
 
 
         async function setNodeEngine(nodeId, engineName) {
-      await fetch(`/api/nodes/${encodeURIComponent(nodeId)}/engine`, {
+      if (latestStatus && latestStatus.nodes && latestStatus.nodes[nodeId]) {
+        latestStatus.nodes[nodeId].engine = engineName;
+      }
+      if (typeof lastNodesCache === 'object' && lastNodesCache && lastNodesCache[nodeId]) {
+        lastNodesCache[nodeId].engine = engineName;
+      }
+      if (typeof moduleCache === 'object' && moduleCache) {
+        delete moduleCache[engineName];
+      }
+      const res = await fetch(`/api/nodes/${encodeURIComponent(nodeId)}/engine`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ engine: engineName })
       });
+      if (res.ok) {
+        try {
+          const data = await res.json();
+          if (data && data.status && data.status.nodes && data.status.nodes[nodeId]) {
+            data.status.nodes[nodeId].engine = engineName;
+            if (typeof latestStatus === 'object' && latestStatus && latestStatus.nodes && latestStatus.nodes[nodeId]) {
+              latestStatus.nodes[nodeId].engine = engineName;
+            }
+          }
+        } catch (_) {}
+      }
       if (audioCtx && audioCtx.state === 'running') {
         await ensureNodeAudio(nodeId, engineName);
       }
-      refresh();
+      if (typeof refresh === 'function') await refresh();
     }
 
 
-        async function populateEngines() {
+
+    const SY_GROUP_TITLES = {
+      1: '1 · Wasser, Wetter & Atmosphäre',
+      2: '2 · Geologie, Bio & Lebensräume',
+      3: '3 · Resonatoren, Körper & Materialität',
+      4: '4 · Chaos, Fraktale & Mathematik',
+      5: '5 · Funk, Kosmos & Feldphänomene',
+      6: '6 · Synth, Tape & Glitch',
+      99: 'Sonstige'
+    };
+    const SY_GROUP_SHORT = {
+      1: 'G1',
+      2: 'G2',
+      3: 'G3',
+      4: 'G4',
+      5: 'G5',
+      6: 'G6',
+      99: '·'
+    };
+    const SY_ENGINE_GROUP = {
+      stochastik_regen: 1, hydro_akustik: 1, air: 1, glacier: 1, aether: 1, diffus_kammer: 1,
+      water: 1, wasser: 1, water_regen: 1, water_bach: 1, water_meer: 1, water_tropfen: 1, water_wasserfall: 1,
+      subterranea: 2, tectonic: 2, magma: 2, mycelium: 2, botanica: 2, biolumineszenz: 2,
+      biorhythm: 2, bird: 2, jungle: 2,
+      resonator: 3, tibetan_bowls: 3, kryo_glas: 3, membran_feld: 3,
+      cymatics: 3, ferrofluid: 3, mechanica: 3,
+      lorenz_rauschen: 4, chaos_lab: 4, mandel_orbit: 4, cantor_gitter: 4, koch_kante: 4,
+      zeta: 4, phasor_field: 4, chrono_drift: 4,
+      quantum_radio: 5, schumann: 5, solaris: 5, pulsar: 5, spacedrone: 5,
+      spektral_streuung: 5, elektro_statik: 5, atomic: 5,
+      electronic: 6, techno_drum: 6, magnetband: 6, glitch: 6, kaskaden_impuls: 6
+    };
+
+    function syGroupId(id) {
+      return SY_ENGINE_GROUP[String(id || '').toLowerCase()] || 99;
+    }
+
+    function syFormatEngineLabel(item) {
+      const id = String(item.id || item.engine || item || '');
+      let raw = String(item.label || item.name || id).trim();
+      raw = raw.replace(/tibetian/gi, 'Tibetan');
+      const gid = syGroupId(id);
+      const tag = SY_GROUP_SHORT[gid] || '·';
+      return `[${tag}] ${raw}`;
+    }
+
+    function syFillEngineSelect(sel, list, groupFilter = 'all', keepValue = null) {
+      if (!sel || !Array.isArray(list) || !list.length) return;
+      const prev = keepValue !== null ? keepValue : sel.value;
+      const buckets = new Map();
+      for (const gid of [1, 2, 3, 4, 5, 6, 99]) {
+        if (groupFilter !== 'all' && String(gid) !== String(groupFilter)) continue;
+        buckets.set(gid, []);
+      }
+      const seen = new Set();
+      for (const item of list) {
+        const id = String(item.id || item.engine || item || '');
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const gid = syGroupId(id);
+        if (!buckets.has(gid)) continue;
+        buckets.get(gid).push({ id, text: syFormatEngineLabel(item) });
+      }
+      const frag = document.createDocumentFragment();
+      for (const [gid, items] of buckets.entries()) {
+        if (!items.length) continue;
+        items.sort((a, b) => a.text.localeCompare(b.text, 'de'));
+        const og = document.createElement('optgroup');
+        og.label = SY_GROUP_TITLES[gid] || 'Sonstige';
+        for (const it of items) {
+          const opt = document.createElement('option');
+          opt.value = it.id;
+          opt.textContent = it.text;
+          og.appendChild(opt);
+        }
+        frag.appendChild(og);
+      }
+      sel.innerHTML = '';
+      sel.appendChild(frag);
+      if (prev && Array.from(sel.options).some(o => o.value === prev)) {
+        sel.value = prev;
+      }
+    }
+
+    async function populateEngines() {
       try {
         const res = await fetch('/api/engines', { signal: AbortSignal.timeout(3000) });
         const list = await res.json();
@@ -1521,15 +1793,18 @@
       } catch (_) {}
 
       const addSel = document.getElementById('addEngine');
-      const prev = addSel.value;
-      addSel.innerHTML = '';
-      for (const item of availableEngines) {
-        const opt = document.createElement('option');
-        opt.value = item.id;
-        opt.textContent = item.label;
-        addSel.appendChild(opt);
+      if (addSel) {
+        syFillEngineSelect(addSel, availableEngines, 'all', addSel.value);
       }
-      if (availableEngines.some(x => x.id === prev)) addSel.value = prev;
+      const batchSel = document.getElementById('hub-batch-engine');
+      if (batchSel) {
+        const grpSel = document.getElementById('hub-group-filter');
+        syFillEngineSelect(batchSel, availableEngines, grpSel ? grpSel.value : 'all', batchSel.value);
+      }
+      const fixedSel = document.getElementById('bioFixedEngine');
+      if (fixedSel) {
+        syFillEngineSelect(fixedSel, availableEngines, 'all', fixedSel.value);
+      }
     }
 
 
@@ -1808,7 +2083,8 @@
         async function addNodes() {
       const count = parseInt(document.getElementById('addCount').value, 10) || 1;
       const role = document.getElementById('addRole').value;
-      const engine = isEspAudioNode(role) ? document.getElementById('addEngine').value : null;
+      const selEng = document.getElementById('addEngine')?.value;
+      const engine = (typeof isEspAudioNode === 'function' && isEspAudioNode(role)) ? (selEng || 'air') : (selEng || 'air');
       const units = parseInt(document.getElementById('addUnits').value, 10) || 24;
       const leak = parseFloat(document.getElementById('leak').value) || 0.22;
       const lr = parseFloat(document.getElementById('lr').value) || 0.0025;
@@ -1868,6 +2144,15 @@
 
 
 
+        async function setCableControlMode(mode) {
+      const res = await fetch('/api/cables/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode })
+      });
+      if (res.ok) refresh();
+    }
+
         async function runAutoPatch() {
       const method = document.getElementById('autoPatchMethod').value;
       const density = parseFloat(document.getElementById('autoPatchDensity').value) || 1.0;
@@ -1897,6 +2182,16 @@
 
         async function kick() {
       await fetch('/api/kick', {method: 'POST'});
+      const elM = document.getElementById('sb-metrics');
+      if (elM && !elM.textContent.includes('KICK')) {
+        elM.dataset.kickFlash = String(Date.now());
+      }
+      if (typeof refresh === 'function') {
+        try { await refresh(); } catch (_) {}
+      }
+      if (typeof sbRefresh === 'function') {
+        try { await sbRefresh(); } catch (_) {}
+      }
     }
 
 
@@ -1921,7 +2216,9 @@
       container.innerHTML = '';
       for (const [nid, n] of Object.entries(nodes)) {
         const ePct = Math.max(0, Math.min(100, (n.energy || 0) * 100));
-        const currentEng = n.engine || 'water_esp';
+        const prevSelect = container.querySelector(`[data-node-id="${nid}"] select[data-node-engine-select="1"]`);
+        const liveNodeEng = (lastNodesCache && lastNodesCache[nid] && lastNodesCache[nid].engine) || '';
+        const currentEng = (n.engine || (prevSelect && prevSelect.value) || liveNodeEng || 'water_esp').trim();
         const optionsHtml = availableEngines.map(e =>
           `<option value="${e.id}" ${e.id === currentEng ? 'selected' : ''}>${e.label}</option>`
         ).join('');
@@ -1946,6 +2243,7 @@
 
         const div = document.createElement('div');
         div.className = 'card';
+        div.dataset.nodeId = nid;
         div.innerHTML = `
           <div class="node-top">
             <div>
@@ -1969,6 +2267,141 @@
     }
 
     const NODE_PARAM_DEFS = {
+      quantum_radio: [
+        { key: 'TUNING',   label: 'TUNING',   unit: '%',   min: 0, max: 100, step: 1, def: 36 },
+        { key: 'FADING',   label: 'FADING',   unit: '%',   min: 0, max: 100, step: 2, def: 54 },
+        { key: 'CW_RTTY',  label: 'CW_RTTY',  unit: '%',   min: 0, max: 100, step: 2, def: 46 },
+        { key: 'SSB_VOX',  label: 'SSB_VOX',  unit: '%',   min: 0, max: 100, step: 2, def: 40 },
+        { key: 'STATIC',   label: 'STATIC',   unit: '%',   min: 0, max: 100, step: 2, def: 38 },
+        { key: 'NUM_STN',  label: 'NUM_STN',  unit: '%',   min: 0, max: 100, step: 2, def: 44 },
+        { key: 'BAND_BW',  label: 'BAND_BW',  unit: '%',   min: 0, max: 100, step: 2, def: 58 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',   min: 0, max: 100, step: 2, def: 48 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',   min: 0, max: 100, step: 2, def: 75 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',   min: 0, max: 100, step: 2, def: 65 },
+        { key: 'PING',     label: 'PING',     unit: 'PING',action: true }
+      ],
+      resonator: [
+        { key: 'PITCH_HZ',label: 'PITCH_HZ',unit: 'Hz',   min: 75, max: 520, step: 2, def: 196 },
+        { key: 'BRIGHT',  label: 'BRIGHT',  unit: '%',    min: 0,  max: 100, step: 2, def: 55 },
+        { key: 'RING_SEC',label: 'RING_SEC',unit: '%',    min: 0,  max: 100, step: 2, def: 62 },
+        { key: 'DETUNE',  label: 'DETUNE',  unit: '%',    min: 0,  max: 100, step: 2, def: 35 },
+        { key: 'SPACE',   label: 'SPACE',   unit: '%',    min: 0,  max: 100, step: 2, def: 60 },
+        { key: 'STEREO_W',label: 'STEREO_W',unit: '%',    min: 0,  max: 100, step: 2, def: 80 },
+        { key: 'LEVEL',   label: 'LEVEL',   unit: '%',    min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'PLUCK',   label: 'PLUCK',   unit: 'PLUCK',action: true }
+      ],
+      schumann: [
+        { key: 'SCHUMANN', label: 'SCHUMANN', unit: '%',    min: 0, max: 100,  step: 2, def: 55 },
+        { key: 'SOLAR_KP', label: 'SOLAR_KP', unit: '%',    min: 0, max: 100,  step: 2, def: 32 },
+        { key: 'PROX_RF',  label: 'PROX_RF',  unit: '%',    min: 0, max: 100,  step: 2, def: 20 },
+        { key: 'VOICES',   label: 'VOICES',   unit: '',     min: 1, max: 16,   step: 1, def: 10 },
+        { key: 'DRIFT',    label: 'DRIFT',    unit: '%',    min: 0, max: 100,  step: 2, def: 45 },
+        { key: 'STEREO',   label: 'STEREO',   unit: '%',    min: 0, max: 100,  step: 2, def: 80 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0, max: 100,  step: 2, def: 52 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0, max: 100,  step: 2, def: 65 },
+        { key: 'CLK_STEP', label: 'CLK_STEP', unit: 'ON/OFF',min: 0, max: 1,   step: 1, def: 1, toggle: true },
+        { key: 'SEED',     label: 'SEED',     unit: '',     min: 1, max: 9999, step: 1, def: 783 },
+        { key: 'FLARE',    label: 'FLARE',    unit: 'FLARE',action: true }
+      ],
+      solaris: [
+        { key: 'WARP_SPD', label: 'WARP_SPD', unit: '%',    min: 0,   max: 100, step: 2, def: 45 },
+        { key: 'DOPPLER',  label: 'DOPPLER',  unit: '%',    min: 0,   max: 100, step: 2, def: 40 },
+        { key: 'FOCUS',    label: 'FOCUS',    unit: 'BODY', min: 0,   max: 9,   step: 1, def: 0 },
+        { key: 'PROXIM',   label: 'PROXIM',   unit: '%',    min: 0,   max: 100, step: 2, def: 65 },
+        { key: 'STORM_JUP',label: 'STORM_JUP',unit: '%',    min: 0,   max: 100, step: 2, def: 45 },
+        { key: 'RING_SAT', label: 'RING_SAT', unit: '%',    min: 0,   max: 100, step: 2, def: 50 },
+        { key: 'TRANS',    label: 'TRANS',    unit: 'st',   min: -12, max: 12,  step: 1, def: 0 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,   max: 100, step: 2, def: 58 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',    min: 0,   max: 100, step: 2, def: 85 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,   max: 100, step: 2, def: 72 },
+        { key: 'WARP_JMP', label: 'WARP_JMP', unit: 'WARP', action: true }
+      ],
+      spektral_streuung: [
+        { key: 'CENTER_HZ',label: 'CENTER_HZ',unit: 'Hz',  min: 160, max: 2600, step: 20, def: 880 },
+        { key: 'SPREAD_RT',label: 'SPREAD_RT',unit: '%',   min: 0,   max: 100,  step: 2,  def: 54 },
+        { key: 'CHAOS_MOD',label: 'CHAOS_MOD',unit: '%',   min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'RES_Q',    label: 'RES_Q',    unit: '%',   min: 0,   max: 100,  step: 2,  def: 46 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',   min: 0,   max: 100,  step: 2,  def: 66 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',   min: 0,   max: 100,  step: 2,  def: 86 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',   min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'SCAT_TRG', label: 'SCAT_TRG', unit: 'SCAT',action: true }
+      ],
+      stochastik_regen: [
+        { key: 'DENSITY',  label: 'DENSITY',  unit: '%',     min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'DROP_HZ',  label: 'DROP_HZ',  unit: 'Hz',    min: 240, max: 3200, step: 20, def: 1180 },
+        { key: 'CANOPY_LP',label: 'CANOPY_LP',unit: 'Hz',    min: 400, max: 4600, step: 40, def: 2400 },
+        { key: 'CHAOS_Jit',label: 'CHAOS_Jit',unit: '%',     min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'ROOM_SIZE',label: 'ROOM_SIZE',unit: '%',     min: 0,   max: 100,  step: 2,  def: 68 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',     min: 0,   max: 100,  step: 2,  def: 86 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'SQUALL',   label: 'SQUALL',   unit: 'SQUALL',action: true }
+      ],
+      subterranea: [
+        { key: 'SUB_HZ',  label: 'SUB_HZ',  unit: 'Hz',   min: 28,  max: 120,  step: 1,  def: 48 },
+        { key: 'FIFTH',   label: 'FIFTH',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 35 },
+        { key: 'DRIP_RT', label: 'DRIP_RT', unit: '%',    min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'CAVE_LP', label: 'CAVE_LP', unit: 'Hz',   min: 140, max: 1600, step: 20, def: 480 },
+        { key: 'SPACE',   label: 'SPACE',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 65 },
+        { key: 'STEREO_W',label: 'STEREO_W',unit: '%',    min: 0,   max: 100,  step: 2,  def: 60 },
+        { key: 'LEVEL',   label: 'LEVEL',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'DRIP_TRG',label: 'DRIP_TRG',unit: 'DRIP', action: true }
+      ],
+      tectonic: [
+        { key: 'DRIFT_RT', label: 'DRIFT_RT', unit: '%',    min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'PLATE_HZ', label: 'PLATE_HZ', unit: 'Hz',   min: 26,  max: 90,   step: 1,  def: 38 },
+        { key: 'MAGMA_BL', label: 'MAGMA_BL', unit: '%',    min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'SCREE_LP', label: 'SCREE_LP', unit: 'Hz',   min: 120, max: 1400, step: 20, def: 420 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',    min: 0,   max: 100,  step: 2,  def: 75 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'QUAKE_TRG',label: 'QUAKE_TRG',unit: 'QUAKE',action: true }
+      ],
+      tibetan_bowls: [
+        { key: 'BASE_HZ', label: 'BASE_HZ', unit: 'Hz',    min: 65,  max: 440, step: 2, def: 144 },
+        { key: 'RIM_RUB', label: 'RIM_RUB', unit: '%',     min: 0,   max: 100, step: 2, def: 38 },
+        { key: 'MALLET',  label: 'MALLET',  unit: '%',     min: 0,   max: 100, step: 2, def: 55 },
+        { key: 'DECAY',   label: 'DECAY',   unit: '%',     min: 0,   max: 100, step: 2, def: 76 },
+        { key: 'BEAT_DRF',label: 'BEAT_DRF',unit: '%',     min: 0,   max: 100, step: 2, def: 42 },
+        { key: 'OVERTONE',label: 'OVERTONE',unit: '%',     min: 0,   max: 100, step: 2, def: 52 },
+        { key: 'TRANS',   label: 'TRANS',   unit: 'st',    min: -12, max: 12,  step: 1, def: 0 },
+        { key: 'SPACE',   label: 'SPACE',   unit: '%',     min: 0,   max: 100, step: 2, def: 60 },
+        { key: 'STEREO_W',label: 'STEREO_W',unit: '%',     min: 0,   max: 100, step: 2, def: 80 },
+        { key: 'LEVEL',   label: 'LEVEL',   unit: '%',     min: 0,   max: 100, step: 2, def: 65 },
+        { key: 'STRIKE',  label: 'STRIKE',  unit: 'STRIKE',action: true }
+      ],
+      zeta: [
+        { key: 'BASE_HZ', label: 'BASE_HZ', unit: 'Hz',    min: 55,  max: 440, step: 5,  def: 110 },
+        { key: 'MODE',    label: 'MODE',    unit: 'MODE',  min: 0,   max: 2,   step: 1,  def: 0 },
+        { key: 'SIEVE',   label: 'SIEVE',   unit: '%',     min: 0,   max: 100, step: 2,  def: 45 },
+        { key: 'SPREAD',  label: 'SPREAD',  unit: '%',     min: 0,   max: 100, step: 2,  def: 55 },
+        { key: 'DRIFT_HZ',label: 'DRIFT_HZ',unit: 'mHz',   min: 0,   max: 500, step: 10, def: 80 },
+        { key: 'GLIDE',   label: 'GLIDE',   unit: '%',     min: 0,   max: 100, step: 2,  def: 65 },
+        { key: 'SPACE',   label: 'SPACE',   unit: '%',     min: 0,   max: 100, step: 2,  def: 42 },
+        { key: 'STEREO_W',label: 'STEREO_W',unit: '%',     min: 0,   max: 100, step: 2,  def: 85 },
+        { key: 'WARMTH',  label: 'WARMTH',  unit: '%',     min: 10,  max: 100, step: 2,  def: 68 },
+        { key: 'LEVEL',   label: 'LEVEL',   unit: '%',     min: 0,   max: 100, step: 2,  def: 65 },
+        { key: 'RESEED',  label: 'RESEED',  unit: 'RESEED',action: true }
+      ],
+      phasor_field: [
+        { key: 'BASE_HZ',  label: 'BASE_HZ',  unit: 'Hz',    min: 70, max: 520, step: 2, def: 174 },
+        { key: 'BEAT_HZ',  label: 'BEAT_HZ',  unit: 'Hz',    min: 0,  max: 24,  step: 1, def: 6 },
+        { key: 'DRIFT_RT', label: 'DRIFT_RT', unit: '%',     min: 0,  max: 100, step: 2, def: 40 },
+        { key: 'HARM_AMT', label: 'HARM_AMT', unit: '%',     min: 0,  max: 100, step: 2, def: 45 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,  max: 100, step: 2, def: 68 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',     min: 0,  max: 100, step: 2, def: 85 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'SHIFT_TRG',label: 'SHIFT_TRG',unit: 'SHIFT', action: true }
+      ],
+      pulsar: [
+        { key: 'SPIN_RT',  label: 'SPIN_RT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'SUB_HZ',   label: 'SUB_HZ',   unit: 'Hz',   min: 26,  max: 110,  step: 1,  def: 40 },
+        { key: 'SWEEP_AMT',label: 'SWEEP_AMT',unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'BEAM_TONE',label: 'BEAM_TONE',unit: 'Hz',   min: 180, max: 2400, step: 20, def: 740 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 66 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',    min: 0,   max: 100,  step: 2,  def: 80 },
+        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'PULSE_TRG',label: 'PULSE_TRG',unit: 'PULSE',action: true }
+      ],
       atomic: [
         { key: 'FLUX',     label: 'FLUX',     unit: '%',     min: 0,  max: 100,  step: 2,  def: 45 },
         { key: 'CAR_HZ',   label: 'CAR_HZ',   unit: 'Hz',    min: 60, max: 1200, step: 10, def: 220 },
@@ -1990,59 +2423,77 @@
         { key: 'GUST_IMP', label: 'GUST_IMP', unit: 'GUST', action: true }
       ],
       mandel_orbit: [
-        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',    min: 65, max: 440, step: 2, def: 130 },
-        { key: 'ORBIT_SPD',  label: 'ORBIT_SPD',  unit: '%',     min: 0,  max: 100, step: 2, def: 52 },
-        { key: 'C_SPACE',    label: 'C_SPACE',    unit: '%',     min: 0,  max: 100, step: 2, def: 62 },
-        { key: 'FRACT_HARM', label: 'FRACT_HARM', unit: '%',     min: 0,  max: 100, step: 2, def: 68 },
-        { key: 'SPACE',      label: 'SPACE',      unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
-        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',     min: 0,  max: 100, step: 2, def: 86 },
-        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
-        { key: 'ORBIT_TRG',  label: 'ORBIT_TRG',  unit: 'ORBIT', action: true }
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',   min: 65,   max: 440,  step: 1,  def: 130 },
+        { key: 'ORBIT_SPD',  label: 'ORBIT_SPD',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 52 },
+        { key: 'C_SPACE',    label: 'C_SPACE',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 62 },
+        { key: 'FRACT_HARM', label: 'FRACT_HARM', unit: '%',    min: 0,    max: 100,  step: 2,  def: 68 },
+        { key: 'ESCAPE_DEC', label: 'ESCAPE_DEC', unit: '%',    min: 0,    max: 100,  step: 2,  def: 45 },
+        { key: 'LP_CUTOFF',  label: 'LP_CUTOFF',  unit: 'Hz',   min: 350,  max: 4600, step: 15, def: 2200 },
+        { key: 'ECHO_FB',    label: 'ECHO_FB',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 44 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 72 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 86 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'ORBIT_TRG',  label: 'ORBIT_TRG',  unit: 'ORB',  action: true }
       ],
       biorhythm: [
         { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',   min: 36,  max: 240,  step: 2,  def: 88 },
+        { key: 'WORLD',      label: 'WORLD',      unit: '0..3', min: 0,   max: 3,    step: 1,  def: 0 },
         { key: 'BREATH_RT',  label: 'BREATH_RT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 55 },
-        { key: 'PULSE_RT',   label: 'PULSE_RT',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'PULSE_RT',   label: 'PULSE_RT',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
         { key: 'CELL_FUSE',  label: 'CELL_FUSE',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 65 },
         { key: 'DRIFT_MIX',  label: 'DRIFT_MIX',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 60 },
-        { key: 'SUB_DEPTH',  label: 'SUB_DEPTH',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
-        { key: 'FLUID_FLOW', label: 'FLUID_FLOW', unit: '%',    min: 0,   max: 100,  step: 2,  def: 45 },
-        { key: 'CHAMBER_LP', label: 'CHAMBER_LP', unit: 'Hz',   min: 180, max: 1800, step: 20, def: 740 },
-        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 82 },
-        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'CHAOS',      label: 'CHAOS',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'SUB_DEPTH',  label: 'SUB_DEPTH',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 56 },
+        { key: 'FLUID_FLOW', label: 'FLUID_FLOW', unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'CHAMBER_LP', label: 'CHAMBER_LP', unit: 'Hz',   min: 180, max: 2200, step: 20, def: 860 },
+        { key: 'CHORUS_MIX', label: 'CHORUS_MIX', unit: '%',    min: 0,   max: 100,  step: 2,  def: 35 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 86 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 64 },
         { key: 'FEEDBACK',   label: 'FEEDBACK',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 40 },
-        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 76 },
-        { key: 'CELL_STIR',  label: 'CELL_STIR',  unit: 'STIR', action: true }
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 44 },
+        { key: 'CELL_STIR',  label: 'CELL_STIR',  unit: 'STIR', action: true },
+        { key: 'WORLD_NEXT', label: 'WORLD_NEXT', unit: 'WRLD', action: true },
+        { key: 'SYNC_TRG',   label: 'SYNC_TRG',   unit: 'SYNC', action: true }
       ],
       bird: [
-        { key: 'WILDNESS',   label: 'WILDNESS',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 76 },
-        { key: 'PACE',       label: 'PACE',       unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
-        { key: 'SPACE_T',    label: 'SPACE_T',    unit: 's',  min: 1,   max: 20,   step: 1,  def: 3 },
-        { key: 'LOW_PITCH',  label: 'LOW_PITCH',  unit: 'Hz', min: 320, max: 1200, step: 20, def: 540 },
-        { key: 'HIGH_PITCH', label: 'HIGH_PITCH', unit: 'Hz', min: 900, max: 3000, step: 50, def: 2400 },
-        { key: 'ROOM_SIZE',  label: 'ROOM_SIZE',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
-        { key: 'DEPTH_EXT',  label: 'DEPTH_EXT',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 52 },
-        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 94 },
-        { key: 'SYRINX_NL',  label: 'SYRINX_NL',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 24 },
-        { key: 'FORMANT',    label: 'FORMANT',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 68 },
-        { key: 'WARMTH',     label: 'WARMTH',     unit: '%',  min: 10,  max: 100,  step: 2,  def: 64 },
-        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 65 },
-        { key: 'CHIRP_NOW',  label: 'CHIRP_NOW',  unit: 'TRG', action: true }
+        { key: 'WORLD',      label: 'WORLD',      unit: '0..3', min: 0,   max: 3,    step: 1,  def: 0 },
+        { key: 'WILDNESS',   label: 'WILDNESS',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 76 },
+        { key: 'PACE',       label: 'PACE',       unit: '%',    min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'SPACE_T',    label: 'SPACE_T',    unit: 's',    min: 1,   max: 20,   step: 1,  def: 3 },
+        { key: 'LOW_PITCH',  label: 'LOW_PITCH',  unit: 'Hz',   min: 320, max: 1200, step: 20, def: 540 },
+        { key: 'HIGH_PITCH', label: 'HIGH_PITCH', unit: 'Hz',   min: 900, max: 3000, step: 50, def: 2400 },
+        { key: 'ROOM_SIZE',  label: 'ROOM_SIZE',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'DEPTH_EXT',  label: 'DEPTH_EXT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 94 },
+        { key: 'SYRINX_NL',  label: 'SYRINX_NL',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 26 },
+        { key: 'FORMANT',    label: 'FORMANT',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 68 },
+        { key: 'WARMTH',     label: 'WARMTH',     unit: '%',    min: 10,  max: 100,  step: 2,  def: 64 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 85 },
+        { key: 'CHIRP_NOW',  label: 'CHIRP_NOW',  unit: 'TRG',  action: true },
+        { key: 'FLOCK_SHIFT',label: 'FLOCK_SHIFT',unit: 'SWP',  action: true }
       ],
       botanica: [
         { key: 'ROOT_HZ',    label: 'ROOT_HZ',    unit: 'Hz',    min: 55,  max: 520,  step: 5, def: 165 },
-        { key: 'SLOW_RHYTH', label: 'SLOW_RHYTH', unit: '%',     min: 0,   max: 100,  step: 2, def: 62 },
-        { key: 'FAST_RHYTH', label: 'FAST_RHYTH', unit: '%',     min: 0,   max: 100,  step: 2, def: 48 },
-        { key: 'FLORA_VAR',  label: 'FLORA_VAR',  unit: '%',     min: 0,   max: 100,  step: 2, def: 72 },
-        { key: 'MYCEL_CPL',  label: 'MYCEL_CPL',  unit: '%',     min: 0,   max: 100,  step: 2, def: 64 },
-        { key: 'SAP_FLOW',   label: 'SAP_FLOW',   unit: '%',     min: 0,   max: 100,  step: 2, def: 44 },
-        { key: 'CREAK_SOFT', label: 'CREAK_SOFT', unit: '%',     min: 0,   max: 100,  step: 2, def: 28 },
-        { key: 'CANOPY_LP',  label: 'CANOPY_LP',  unit: 'Hz',    min: 320, max: 3200, step: 20, def: 1480 },
-        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',     min: 0,   max: 100,  step: 2, def: 86 },
-        { key: 'ROOM_SPACE', label: 'ROOM_SPACE', unit: '%',     min: 0,   max: 100,  step: 2, def: 68 },
-        { key: 'REVERB_FB',  label: 'REVERB_FB',  unit: '%',     min: 0,   max: 100,  step: 2, def: 46 },
+        { key: 'SLOW_RHYTH', label: 'SLOW_RHYTH', unit: '%',     min: 0,   max: 100,  step: 2, def: 64 },
+        { key: 'FAST_RHYTH', label: 'FAST_RHYTH', unit: '%',     min: 0,   max: 100,  step: 2, def: 54 },
+        { key: 'FLORA_VAR',  label: 'FLORA_VAR',  unit: '%',     min: 0,   max: 100,  step: 2, def: 80 },
+        { key: 'MYCEL_CPL',  label: 'MYCEL_CPL',  unit: '%',     min: 0,   max: 100,  step: 2, def: 68 },
+        { key: 'SAP_FLOW',   label: 'SAP_FLOW',   unit: '%',     min: 0,   max: 100,  step: 2, def: 52 },
+        { key: 'CREAK_SOFT', label: 'CREAK_SOFT', unit: '%',     min: 0,   max: 100,  step: 2, def: 34 },
+        { key: 'BREATH',     label: 'BREATH',     unit: '%',     min: 0,   max: 100,  step: 2, def: 62 },
+        { key: 'ORBIT_3D',   label: 'ORBIT_3D',   unit: '%',     min: 0,   max: 100,  step: 2, def: 76 },
+        { key: 'CANOPY_LP',  label: 'CANOPY_LP',  unit: 'Hz',    min: 320, max: 3600, step: 40,def: 2050 },
+        { key: 'TOXICITY',   label: 'TOXICITY',   unit: '%',     min: 0,   max: 100,  step: 2, def: 35 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',     min: 0,   max: 100,  step: 2, def: 78 },
+        { key: 'SPORE_RM',   label: 'SPORE_RM',   unit: '%',     min: 0,   max: 100,  step: 2, def: 75 },
+        { key: 'FM_DEPTH',   label: 'FM_DEPTH',   unit: '%',     min: 0,   max: 100,  step: 2, def: 45 },
+        { key: 'SPORES',     label: 'SPORES',     unit: '%',     min: 0,   max: 100,  step: 2, def: 48 },
+        { key: 'ROOT',       label: 'ROOT',       unit: 'st',    min: -12, max: 12,   step: 1, def: 0 },
+        { key: 'STEREO',     label: 'STEREO',     unit: '%',     min: 0,   max: 100,  step: 2, def: 92 },
         { key: 'LEVEL',      label: 'LEVEL',      unit: '%',     min: 0,   max: 100,  step: 2, def: 72 },
-        { key: 'SPORE_TRG',  label: 'SPORE_TRG',  unit: 'SPORE', action: true }
+        { key: 'CLK_STEP',   label: 'CLK_STEP',   unit: '',      min: 0,   max: 1,    step: 1, def: 0, toggle: true },
+        { key: 'SEED',       label: 'SEED',       unit: '',      min: 1,   max: 9999, step: 1, def: 110 },
+        { key: 'SPORE_BR',   label: 'SPORE_BR',   unit: 'TRG',   action: true }
       ],
       cantor_gitter: [
         { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',   min: 45,  max: 600,  step: 2,  def: 146 },
@@ -2060,30 +2511,33 @@
         { key: 'SPLIT_TRG',  label: 'SPLIT_TRG',  unit: 'SPLIT',action: true }
       ],
       chaos_lab: [
-        { key: 'ATTRACT',   label: 'ATTRACT',   unit: '0..2', min: 0,  max: 2,   step: 1, def: 0 },
-        { key: 'NOISE_TP',  label: 'NOISE_TP',  unit: '0..3', min: 0,  max: 3,   step: 1, def: 0 },
-        { key: 'CHAOS_RT',  label: 'CHAOS_RT',  unit: '%',    min: 0,  max: 100, step: 2, def: 48 },
-        { key: 'NOISE_LV',  label: 'NOISE_LV',  unit: '%',    min: 0,  max: 100, step: 2, def: 42 },
-        { key: 'FOLD_DRV',  label: 'FOLD_DRV',  unit: '%',    min: 0,  max: 100, step: 2, def: 38 },
-        { key: 'CUTOFF',    label: 'CUTOFF',    unit: '%',    min: 0,  max: 100, step: 2, def: 58 },
-        { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',   min: 28, max: 440, step: 2, def: 95 },
-        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,  max: 100, step: 2, def: 64 },
-        { key: 'DEEP_ROOM', label: 'DEEP_ROOM', unit: '%',    min: 0,  max: 100, step: 2, def: 56 },
-        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,  max: 100, step: 2, def: 84 },
-        { key: 'DRIFT_SLW', label: 'DRIFT_SLW', unit: '%',    min: 0,  max: 100, step: 2, def: 62 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,  max: 100, step: 2, def: 65 },
-        { key: 'BURST',     label: 'BURST',     unit: 'BURST',action: true }
+        { key: 'ATTRACT',    label: 'ATTRACT',    unit: '0..2', min: 0,  max: 2,   step: 1, def: 0 },
+        { key: 'NOISE_TP',   label: 'NOISE_TP',   unit: '0..3', min: 0,  max: 3,   step: 1, def: 0 },
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',   min: 28, max: 440, step: 1, def: 95 },
+        { key: 'CHAOS_RT',   label: 'CHAOS_RT',   unit: '%',    min: 0,  max: 100, step: 2, def: 48 },
+        { key: 'NOISE_LV',   label: 'NOISE_LV',   unit: '%',    min: 0,  max: 100, step: 2, def: 42 },
+        { key: 'FOLD_DRV',   label: 'FOLD_DRV',   unit: '%',    min: 0,  max: 100, step: 2, def: 38 },
+        { key: 'CUTOFF',     label: 'CUTOFF',     unit: '%',    min: 0,  max: 100, step: 2, def: 58 },
+        { key: 'DRIFT_SLW',  label: 'DRIFT_SLW',  unit: '%',    min: 0,  max: 100, step: 2, def: 62 },
+        { key: 'RESO_FB',    label: 'RESO_FB',    unit: '%',    min: 0,  max: 100, step: 2, def: 36 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,  max: 100, step: 2, def: 64 },
+        { key: 'DEEP_ROOM',  label: 'DEEP_ROOM',  unit: '%',    min: 0,  max: 100, step: 2, def: 56 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,  max: 100, step: 2, def: 84 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'BURST',      label: 'BURST',      unit: 'BURST',action: true }
       ],
       chrono_drift: [
-        { key: 'TEMPO_HZ',  label: 'TEMPO_HZ',  unit: 'Hz',   min: 0.5, max: 16,  step: 0.5, def: 4 },
-        { key: 'DRIFT_AMT', label: 'DRIFT_AMT', unit: '%',    min: 0,   max: 100, step: 2,   def: 38 },
-        { key: 'PULL_LOCK', label: 'PULL_LOCK', unit: '%',    min: 0,   max: 100, step: 2,   def: 45 },
-        { key: 'TONE_HZ',   label: 'TONE_HZ',   unit: 'Hz',   min: 65,  max: 640, step: 4,   def: 220 },
-        { key: 'DECAY_MS',  label: 'DECAY_MS',  unit: 'ms',   min: 20,  max: 450, step: 10,  def: 95 },
-        { key: 'TONE_LP',   label: 'TONE_LP',   unit: 'Hz',   min: 350, max: 4200,step: 50,  def: 2200 },
-        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,   max: 100, step: 2,   def: 66 },
-        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,   max: 100, step: 2,   def: 84 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,   max: 100, step: 2,   def: 72 },
+        { key: 'TEMPO_HZ',  label: 'TEMPO_HZ',  unit: 'Hz',   min: 0.4,  max: 16,   step: 0.2, def: 3.6 },
+        { key: 'DRIFT_AMT', label: 'DRIFT_AMT', unit: '%',    min: 0,    max: 100,  step: 2,   def: 44 },
+        { key: 'PULL_LOCK', label: 'PULL_LOCK', unit: '%',    min: 0,    max: 100,  step: 2,   def: 48 },
+        { key: 'TONE_HZ',   label: 'TONE_HZ',   unit: 'Hz',   min: 55,   max: 680,  step: 1,   def: 220 },
+        { key: 'DECAY_MS',  label: 'DECAY_MS',  unit: 'ms',   min: 25,   max: 500,  step: 5,   def: 120 },
+        { key: 'TONE_LP',   label: 'TONE_LP',   unit: 'Hz',   min: 300,  max: 4500, step: 25,  def: 2100 },
+        { key: 'SUB_MIX',   label: 'SUB_MIX',   unit: '%',    min: 0,    max: 100,  step: 2,   def: 42 },
+        { key: 'ECHO_FB',   label: 'ECHO_FB',   unit: '%',    min: 0,    max: 100,  step: 2,   def: 45 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,    max: 100,  step: 2,   def: 65 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,    max: 100,  step: 2,   def: 82 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,    max: 100,  step: 2,   def: 74 },
         { key: 'SYNC_TRG',  label: 'SYNC_TRG',  unit: 'SYNC', action: true }
       ],
       cymatics: [
@@ -2102,43 +2556,71 @@
         { key: 'STRIKE',    label: 'STRIKE',    unit: 'STRIKE',action: true }
       ],
       diffus_kammer: [
-        { key: 'DAMP_HZ',   label: 'DAMP_HZ',   unit: 'Hz',   min: 300, max: 4400, step: 30, def: 1650 },
-        { key: 'DIFFUSE',   label: 'DIFFUSE',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 68 },
-        { key: 'DRIFT_RT',  label: 'DRIFT_RT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 36 },
-        { key: 'EXCITE_AM', label: 'EXCITE_AM', unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
-        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 74 },
-        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 88 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'DAMP_HZ',   label: 'DAMP_HZ',   unit: 'Hz',   min: 300,  max: 4400, step: 10,  def: 1650 },
+        { key: 'DIFFUSE',   label: 'DIFFUSE',   unit: '%',    min: 0,    max: 100,  step: 2,   def: 68 },
+        { key: 'DRIFT_RT',  label: 'DRIFT_RT',  unit: '%',    min: 0,    max: 100,  step: 2,   def: 36 },
+        { key: 'EXCITE_AM', label: 'EXCITE_AM', unit: '%',    min: 0,    max: 100,  step: 2,   def: 48 },
+        { key: 'ECHO_FB',   label: 'ECHO_FB',   unit: '%',    min: 0,    max: 100,  step: 2,   def: 44 },
+        { key: 'RESO_HZ',   label: 'RESO_HZ',   unit: 'Hz',   min: 80,   max: 1600, step: 5,   def: 340 },
+        { key: 'AUTO_RATE', label: 'AUTO_RATE', unit: '%',    min: 0,    max: 100,  step: 2,   def: 35 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,    max: 100,  step: 2,   def: 74 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,    max: 100,  step: 2,   def: 88 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,    max: 100,  step: 2,   def: 74 },
         { key: 'PING_TRG',  label: 'PING_TRG',  unit: 'PING', action: true }
       ],
       electronic: [
         { key: 'TEMPO',    label: 'TEMPO',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 55 },
         { key: 'BASE_HZ',  label: 'BASE_HZ',  unit: 'Hz', min: 55,  max: 440,  step: 5,  def: 110 },
-        { key: 'CUTOFF',   label: 'CUTOFF',   unit: 'Hz', min: 200, max: 4200, step: 50, def: 1400 },
+        { key: 'FOLD_AMT', label: 'FOLD_AMT', unit: '%',  min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'BREATH',   label: 'BREATH',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'ORBIT_3D', label: 'ORBIT_3D', unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'CUTOFF',   label: 'CUTOFF',   unit: 'Hz', min: 200, max: 4200, step: 50, def: 2100 },
         { key: 'DECAY',    label: 'DECAY',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 45 },
-        { key: 'SPACE',    label: 'SPACE',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 42 },
-        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',  min: 0,   max: 100,  step: 2,  def: 65 },
+        { key: 'SPACE',    label: 'SPACE',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'ECHO_FB',  label: 'ECHO_FB',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 46 },
+        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',  min: 0,   max: 100,  step: 2,  def: 88 },
         { key: 'LEVEL',    label: 'LEVEL',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
         { key: 'STEP_TRG', label: 'STEP_TRG', unit: 'STEP', action: true }
       ],
+      techno_drum: [
+        { key: 'BPM',        label: 'BPM',        unit: 'BPM', min: 95,  max: 165,  step: 1,  def: 132 },
+        { key: 'KICK_HZ',    label: 'KICK_HZ',    unit: 'Hz',  min: 36,  max: 130,  step: 1,  def: 54 },
+        { key: 'KICK_DECAY', label: 'KICK_DECAY', unit: 's',   min: 0.15, max: 1.2, step: 0.02, def: 0.42 },
+        { key: 'PUNCH_AMT',  label: 'PUNCH_AMT',  unit: '%',   min: 0,   max: 100,  step: 2,  def: 65 },
+        { key: 'GROOVE_DYN', label: 'GROOVE_DYN', unit: '%',   min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'DRIVE_AMT',  label: 'DRIVE_AMT',  unit: '%',   min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'HAT_OPEN',   label: 'HAT_OPEN',   unit: '%',   min: 0,   max: 100,  step: 2,  def: 35 },
+        { key: 'CUTOFF_HZ',  label: 'CUTOFF_HZ',  unit: 'Hz',  min: 600, max: 9000, step: 50, def: 3600 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',   min: 0,   max: 100,  step: 2,  def: 34 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',   min: 0,   max: 100,  step: 2,  def: 75 },
+        { key: 'KICK_TRG',   label: 'KICK_TRG',   unit: 'TRIG', action: true }
+      ],
       elektro_statik: [
-        { key: 'CHARGE_RT',  label: 'CHARGE_RT',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 50 },
-        { key: 'CORONA_HZ',  label: 'CORONA_HZ',  unit: 'Hz', min: 80,  max: 1400, step: 10, def: 520 },
-        { key: 'SPARK_DENS', label: 'SPARK_DENS', unit: '%',  min: 0,   max: 100,  step: 2,  def: 55 },
-        { key: 'HUM_AMT',    label: 'HUM_AMT',    unit: '%',  min: 0,   max: 100,  step: 2,  def: 35 },
-        { key: 'SPACE',      label: 'SPACE',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
-        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 78 },
-        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'ARC_TRG',    label: 'ARC_TRG',    unit: 'ARC', action: true }
+        { key: 'CHARGE_RT',  label: 'CHARGE_RT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'CORONA_HZ',  label: 'CORONA_HZ',  unit: 'Hz',   min: 80,  max: 1400, step: 5,  def: 520 },
+        { key: 'SPARK_DENS', label: 'SPARK_DENS', unit: '%',    min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'HUM_AMT',    label: 'HUM_AMT',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 35 },
+        { key: 'ARC_DECAY',  label: 'ARC_DECAY',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'SPARK_LVL',  label: 'SPARK_LVL',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 55 },
+        { key: 'ECHO_FB',    label: 'ECHO_FB',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'HP_HZ',      label: 'HP_HZ',      unit: 'Hz',   min: 20,  max: 260,  step: 2,  def: 38 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 78 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'ARC_TRG',    label: 'ARC_TRG',    unit: 'ARC',  action: true }
       ],
       ferrofluid: [
-        { key: 'FIELD_HZ',   label: 'FIELD_HZ',   unit: 'Hz', min: 35,  max: 1800, step: 10, def: 240 },
-        { key: 'SPIKE_DENS', label: 'SPIKE_DENS', unit: '%',  min: 0,   max: 100,  step: 2,  def: 62 },
-        { key: 'VISCOSITY',  label: 'VISCOSITY',  unit: '%',  min: 0,   max: 100,  step: 2,  def: 54 },
-        { key: 'FLUX_MOD',   label: 'FLUX_MOD',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 58 },
-        { key: 'SPACE',      label: 'SPACE',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 64 },
-        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',  min: 0,   max: 100,  step: 2,  def: 82 },
-        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',  min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'FIELD_HZ',   label: 'FIELD_HZ',   unit: 'Hz',   min: 35,  max: 1800, step: 2,  def: 240 },
+        { key: 'SPIKE_DENS', label: 'SPIKE_DENS', unit: '%',    min: 0,   max: 100,  step: 2,  def: 62 },
+        { key: 'VISCOSITY',  label: 'VISCOSITY',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 54 },
+        { key: 'FLUX_MOD',   label: 'FLUX_MOD',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'GLIDE_AMT',  label: 'GLIDE_AMT',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'RESO_Q',     label: 'RESO_Q',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'ROOM_FB',    label: 'ROOM_FB',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 46 },
+        { key: 'HP_HZ',      label: 'HP_HZ',      unit: 'Hz',   min: 20,  max: 240,  step: 2,  def: 26 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 64 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 82 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 74 },
         { key: 'FLUX_TRG',   label: 'FLUX_TRG',   unit: 'FLUX', action: true }
       ],
       glacier: [
@@ -2156,97 +2638,122 @@
         { key: 'CRACK_IMP',  label: 'CRACK_IMP',  unit: 'CRACK', action: true }
       ],
       glitch: [
-        { key: 'PITCH',    label: 'PITCH',    unit: 'Hz',    min: 35, max: 900,  step: 5, def: 145 },
-        { key: 'CHAOS',    label: 'CHAOS',    unit: '%',     min: 0,  max: 100,  step: 2, def: 45 },
-        { key: 'ENTANGLE', label: 'ENTANGLE', unit: '%',     min: 0,  max: 100,  step: 2, def: 50 },
-        { key: 'GLITCH',   label: 'GLITCH',   unit: '%',     min: 0,  max: 100,  step: 2, def: 38 },
-        { key: 'RATE',     label: 'RATE',     unit: '%',     min: 0,  max: 100,  step: 2, def: 42 },
-        { key: 'TONE',     label: 'TONE',     unit: '%',     min: 0,  max: 100,  step: 2, def: 58 },
-        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,  max: 100,  step: 2, def: 48 },
-        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,  max: 100,  step: 2, def: 65 },
-        { key: 'CLK_STEP', label: 'CLK_STEP', unit: 'STEP',  min: 0,  max: 1,    step: 1, def: 1 },
-        { key: 'SEED',     label: 'SEED',     unit: 'SEED',  min: 1,  max: 9999, step: 1, def: 137 },
-        { key: 'PULSE',    label: 'PULSE',    unit: 'PULSE', action: true }
+        { key: 'PITCH',     label: 'PITCH',     unit: 'Hz',   min: 35,  max: 900,  step: 2,  def: 145 },
+        { key: 'CHAOS',     label: 'CHAOS',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 45 },
+        { key: 'ENTANGLE',  label: 'ENTANGLE',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 50 },
+        { key: 'GLITCH',    label: 'GLITCH',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 38 },
+        { key: 'RATE',      label: 'RATE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'TONE',      label: 'TONE',      unit: '%',    min: 0,   max: 100,  step: 2,  def: 58 },
+        { key: 'FM_DEPTH',  label: 'FM_DEPTH',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'SLICE_LEN', label: 'SLICE_LEN', unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
+        { key: 'ECHO_FB',   label: 'ECHO_FB',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 42 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
+        { key: 'PULSE',     label: 'PULSE',     unit: 'PULS', action: true }
       ],
       hydro_akustik: [
-        { key: 'FLOW_HZ',   label: 'FLOW_HZ',   unit: 'Hz',    min: 40,  max: 260,  step: 2,  def: 82 },
-        { key: 'CAVIT_AMT', label: 'CAVIT_AMT', unit: '%',     min: 0,   max: 100,  step: 2,  def: 64 },
-        { key: 'VORTEX_RT', label: 'VORTEX_RT', unit: '%',     min: 0,   max: 100,  step: 2,  def: 58 },
-        { key: 'PIPE_LP',   label: 'PIPE_LP',   unit: 'Hz',    min: 250, max: 3800, step: 40, def: 1650 },
-        { key: 'SPACE',     label: 'SPACE',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,   max: 100,  step: 2,  def: 86 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'SURGE_TRG', label: 'SURGE_TRG', unit: 'SURGE', action: true }
+        { key: 'FLOW_HZ',   label: 'FLOW_HZ',   unit: 'Hz',   min: 40,   max: 260,  step: 1,  def: 82 },
+        { key: 'CAVIT_AMT', label: 'CAVIT_AMT', unit: '%',    min: 0,    max: 100,  step: 2,  def: 64 },
+        { key: 'VORTEX_RT', label: 'VORTEX_RT', unit: '%',    min: 0,    max: 100,  step: 2,  def: 58 },
+        { key: 'PIPE_LP',   label: 'PIPE_LP',   unit: 'Hz',   min: 250,  max: 3800, step: 10, def: 1650 },
+        { key: 'TURB_AMT',  label: 'TURB_AMT',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 52 },
+        { key: 'BUB_RATE',  label: 'BUB_RATE',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 55 },
+        { key: 'ECHO_FB',   label: 'ECHO_FB',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 46 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 72 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 86 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'SURGE_TRG', label: 'SURGE_TRG', unit: 'SURG', action: true }
       ],
       jungle: [
-        { key: 'RATE',     label: 'RATE',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 50 },
-        { key: 'CHIRP',    label: 'CHIRP',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 55 },
-        { key: 'PITCH_HZ', label: 'PITCH_HZ', unit: 'Hz',    min: 250, max: 2800, step: 25, def: 1100 },
-        { key: 'HUMIDITY', label: 'HUMIDITY', unit: '%',     min: 0,   max: 100,  step: 2,  def: 45 },
-        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 50 },
-        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',     min: 0,   max: 100,  step: 2,  def: 80 },
-        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'PULSE_TRG',label: 'PULSE_TRG',unit: 'PULSE', action: true }
+        { key: 'RATE',       label: 'RATE',       unit: '%',    min: 0,    max: 100,  step: 2,  def: 50 },
+        { key: 'CHIRP',      label: 'CHIRP',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 55 },
+        { key: 'PITCH_HZ',   label: 'PITCH_HZ',   unit: 'Hz',   min: 250,  max: 2800, step: 10, def: 1100 },
+        { key: 'HUMIDITY',   label: 'HUMIDITY',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 45 },
+        { key: 'SWEEP_AMT',  label: 'SWEEP_AMT',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 45 },
+        { key: 'AMBIENT_LP', label: 'AMBIENT_LP', unit: 'Hz',   min: 160,  max: 2400, step: 10, def: 680 },
+        { key: 'ECHO_FB',    label: 'ECHO_FB',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 38 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 50 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 80 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'PULSE_TRG',  label: 'PULSE_TRG',  unit: 'PULS', action: true }
       ],
       kaskaden_impuls: [
-        { key: 'FEED_CHAOS',  label: 'FEED_CHAOS',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 56 },
-        { key: 'POP_PITCH',   label: 'POP_PITCH',   unit: 'Hz',   min: 180, max: 2800, step: 20, def: 820 },
-        { key: 'NOISE_BURST', label: 'NOISE_BURST', unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
-        { key: 'DECAY_RT',    label: 'DECAY_RT',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 54 },
-        { key: 'SPACE',       label: 'SPACE',       unit: '%',    min: 0,   max: 100,  step: 2,  def: 68 },
-        { key: 'STEREO_W',    label: 'STEREO_W',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 86 },
-        { key: 'LEVEL',       label: 'LEVEL',       unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'AVALANCHE',   label: 'AVALANCHE',   unit: 'AVAL', action: true }
+        { key: 'FEED_CHAOS',   label: 'FEED_CHAOS',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 56 },
+        { key: 'POP_PITCH',    label: 'POP_PITCH',    unit: 'Hz',   min: 180,  max: 2800, step: 10, def: 820 },
+        { key: 'NOISE_BURST',  label: 'NOISE_BURST',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 48 },
+        { key: 'DECAY_RT',     label: 'DECAY_RT',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 54 },
+        { key: 'PITCH_SPREAD', label: 'PITCH_SPREAD', unit: '%',    min: 0,    max: 100,  step: 2,  def: 45 },
+        { key: 'BURST_LP',     label: 'BURST_LP',     unit: 'Hz',   min: 200,  max: 3200, step: 10, def: 1250 },
+        { key: 'ECHO_FB',      label: 'ECHO_FB',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 42 },
+        { key: 'SPACE',        label: 'SPACE',        unit: '%',    min: 0,    max: 100,  step: 2,  def: 68 },
+        { key: 'STEREO_W',     label: 'STEREO_W',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 86 },
+        { key: 'LEVEL',        label: 'LEVEL',        unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'AVALANCHE',    label: 'AVALANCHE',    unit: 'AVAL', action: true }
       ],
       koch_kante: [
-        { key: 'BASE_HZ',  label: 'BASE_HZ',  unit: 'Hz',   min: 65, max: 440, step: 2, def: 130 },
-        { key: 'STAGES',   label: 'STAGES',   unit: '1..4', min: 1,  max: 4,   step: 1, def: 3 },
-        { key: 'EDGE_AMT', label: 'EDGE_AMT', unit: '%',    min: 0,  max: 100, step: 2, def: 56 },
-        { key: 'DRIFT_RT', label: 'DRIFT_RT', unit: '%',    min: 0,  max: 100, step: 2, def: 35 },
-        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,  max: 100, step: 2, def: 62 },
-        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',    min: 0,  max: 100, step: 2, def: 78 },
-        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,  max: 100, step: 2, def: 72 },
-        { key: 'FOLD_TRG', label: 'FOLD_TRG', unit: 'FOLD', action: true }
+        { key: 'BASE_HZ',    label: 'BASE_HZ',    unit: 'Hz',   min: 65,   max: 440,  step: 1,  def: 130 },
+        { key: 'STAGES',     label: 'STAGES',     unit: 'STG',  min: 1,    max: 4,    step: 1,  def: 3 },
+        { key: 'EDGE_AMT',   label: 'EDGE_AMT',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 56 },
+        { key: 'DRIFT_RT',   label: 'DRIFT_RT',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 35 },
+        { key: 'DETUNE_AMT', label: 'DETUNE_AMT', unit: '%',    min: 0,    max: 100,  step: 2,  def: 40 },
+        { key: 'LP_CUTOFF',  label: 'LP_CUTOFF',  unit: 'Hz',   min: 400,  max: 4200, step: 20, def: 2400 },
+        { key: 'ECHO_FB',    label: 'ECHO_FB',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 42 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 62 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 78 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'FOLD_TRG',   label: 'FOLD_TRG',   unit: 'FOLD', action: true }
       ],
       kryo_glas: [
-        { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',    min: 120, max: 880, step: 4, def: 310 },
-        { key: 'STRESS_RT', label: 'STRESS_RT', unit: '%',     min: 0,   max: 100, step: 2, def: 56 },
-        { key: 'SHARD_AMT', label: 'SHARD_AMT', unit: '%',     min: 0,   max: 100, step: 2, def: 62 },
-        { key: 'RING_DEC',  label: 'RING_DEC',  unit: '%',     min: 0,   max: 100, step: 2, def: 68 },
-        { key: 'SPACE',     label: 'SPACE',     unit: '%',     min: 0,   max: 100, step: 2, def: 74 },
-        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,   max: 100, step: 2, def: 88 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,   max: 100, step: 2, def: 72 },
-        { key: 'CRACK_TRG', label: 'CRACK_TRG', unit: 'CRACK', action: true }
+        { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',   min: 120,  max: 880,  step: 2,  def: 310 },
+        { key: 'STRESS_RT', label: 'STRESS_RT', unit: '%',    min: 0,    max: 100,  step: 2,  def: 56 },
+        { key: 'SHARD_AMT', label: 'SHARD_AMT', unit: '%',    min: 0,    max: 100,  step: 2,  def: 62 },
+        { key: 'RING_DEC',  label: 'RING_DEC',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 68 },
+        { key: 'CRACK_AMT', label: 'CRACK_AMT', unit: '%',    min: 0,    max: 100,  step: 2,  def: 48 },
+        { key: 'LP_CUTOFF', label: 'LP_CUTOFF', unit: 'Hz',   min: 500,  max: 5200, step: 20, def: 2800 },
+        { key: 'ECHO_FB',   label: 'ECHO_FB',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 44 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 88 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'CRACK_TRG', label: 'CRACK_TRG', unit: 'CRK',  action: true }
       ],
       lorenz_rauschen: [
-        { key: 'CHAOS_SPD', label: 'CHAOS_SPD', unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
-        { key: 'NOISE_AMT', label: 'NOISE_AMT', unit: '%',    min: 0,   max: 100,  step: 2,  def: 62 },
-        { key: 'FILTER_HZ', label: 'FILTER_HZ', unit: 'Hz',   min: 220, max: 4200, step: 30, def: 1450 },
-        { key: 'RHO_DRIFT', label: 'RHO_DRIFT', unit: '%',    min: 0,   max: 100,  step: 2,  def: 48 },
-        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 66 },
-        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 84 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'KICK_TRG',  label: 'KICK_TRG',  unit: 'KICK', action: true }
+        { key: 'CHAOS_SPD',  label: 'CHAOS_SPD',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 52 },
+        { key: 'NOISE_AMT',  label: 'NOISE_AMT',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 62 },
+        { key: 'FILTER_HZ',  label: 'FILTER_HZ',  unit: 'Hz',   min: 220,  max: 4200, step: 10, def: 1450 },
+        { key: 'RHO_DRIFT',  label: 'RHO_DRIFT',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 48 },
+        { key: 'SIGMA_AMT',  label: 'SIGMA_AMT',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 50 },
+        { key: 'KICK_DECAY', label: 'KICK_DECAY', unit: '%',    min: 0,    max: 100,  step: 2,  def: 45 },
+        { key: 'ECHO_FB',    label: 'ECHO_FB',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 40 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 66 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 84 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'KICK_TRG',   label: 'KICK_TRG',   unit: 'KICK', action: true }
       ],
       magma: [
-        { key: 'LAVA_SPD', label: 'LAVA_SPD', unit: '%',    min: 0,   max: 100,  step: 2,  def: 42 },
-        { key: 'CRACKLE',  label: 'CRACKLE',  unit: '%',    min: 0,   max: 100,  step: 2,  def: 55 },
-        { key: 'PLASMA',   label: 'PLASMA',   unit: '%',    min: 0,   max: 100,  step: 2,  def: 40 },
-        { key: 'HEAT_LP',  label: 'HEAT_LP',  unit: 'Hz',   min: 160, max: 3200, step: 30, def: 950 },
-        { key: 'SPACE',    label: 'SPACE',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 52 },
-        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',    min: 0,   max: 100,  step: 2,  def: 75 },
-        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',    min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'ERUPT',    label: 'ERUPT',    unit: 'ERUPT',action: true }
+        { key: 'LAVA_SPD',  label: 'LAVA_SPD',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 42 },
+        { key: 'CRACKLE',   label: 'CRACKLE',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 55 },
+        { key: 'PLASMA',    label: 'PLASMA',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 40 },
+        { key: 'HEAT_LP',   label: 'HEAT_LP',   unit: 'Hz',   min: 160,  max: 3200, step: 10, def: 950 },
+        { key: 'PLASMA_HZ', label: 'PLASMA_HZ', unit: 'Hz',   min: 240,  max: 3600, step: 10, def: 880 },
+        { key: 'ERUPT_DEC', label: 'ERUPT_DEC', unit: '%',    min: 0,    max: 100,  step: 2,  def: 45 },
+        { key: 'ECHO_FB',   label: 'ECHO_FB',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 36 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 52 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 75 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'ERUPT',     label: 'ERUPT',     unit: 'ERUP', action: true }
       ],
       magnetband: [
-        { key: 'TONE_HZ',   label: 'TONE_HZ',   unit: 'Hz',    min: 65,  max: 440,  step: 2,  def: 130 },
-        { key: 'WOW_FLT',   label: 'WOW_FLT',   unit: '%',     min: 0,   max: 100,  step: 2,  def: 48 },
-        { key: 'SAT_DRIVE', label: 'SAT_DRIVE', unit: '%',     min: 0,   max: 100,  step: 2,  def: 52 },
-        { key: 'HISS_LP',   label: 'HISS_LP',   unit: 'Hz',    min: 400, max: 4200, step: 50, def: 2100 },
-        { key: 'LOOP_SP',   label: 'LOOP_SP',   unit: '%',     min: 0,   max: 100,  step: 2,  def: 62 },
-        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,   max: 100,  step: 2,  def: 75 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,   max: 100,  step: 2,  def: 72 },
-        { key: 'SPLICE',    label: 'SPLICE',    unit: 'SPLICE',action: true }
+        { key: 'TONE_HZ',      label: 'TONE_HZ',      unit: 'Hz',   min: 65,   max: 440,  step: 1,  def: 130 },
+        { key: 'WOW_FLT',     label: 'WOW_FLT',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 48 },
+        { key: 'SAT_DRIVE',   label: 'SAT_DRIVE',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 52 },
+        { key: 'HISS_LP',     label: 'HISS_LP',     unit: 'Hz',   min: 400,  max: 4200, step: 10, def: 2100 },
+        { key: 'HISS_AMT',    label: 'HISS_AMT',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 42 },
+        { key: 'FLUTTER_SPD', label: 'FLUTTER_SPD', unit: '%',    min: 0,    max: 100,  step: 2,  def: 46 },
+        { key: 'LOOP_FB',     label: 'LOOP_FB',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 40 },
+        { key: 'LOOP_SP',     label: 'LOOP_SP',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 62 },
+        { key: 'STEREO_W',    label: 'STEREO_W',    unit: '%',    min: 0,    max: 100,  step: 2,  def: 75 },
+        { key: 'LEVEL',       label: 'LEVEL',       unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'SPLICE',      label: 'SPLICE',      unit: 'SPLC', action: true }
       ],
       mechanica: [
         { key: 'TICK_BPM',  label: 'TICK_BPM',  unit: '%',     min: 0,  max: 100, step: 2, def: 50 },
@@ -2259,14 +2766,17 @@
         { key: 'RELAY_TRG', label: 'RELAY_TRG', unit: 'RELAY', action: true }
       ],
       membran_feld: [
-        { key: 'BASE_HZ',  label: 'BASE_HZ',  unit: 'Hz',    min: 45, max: 660, step: 2, def: 110 },
-        { key: 'TENSION',  label: 'TENSION',  unit: '%',     min: 0,  max: 100, step: 2, def: 58 },
-        { key: 'DAMPING',  label: 'DAMPING',  unit: '%',     min: 0,  max: 100, step: 2, def: 46 },
-        { key: 'IMPULSE',  label: 'IMPULSE',  unit: '%',     min: 0,  max: 100, step: 2, def: 64 },
-        { key: 'SPACE',    label: 'SPACE',    unit: '%',     min: 0,  max: 100, step: 2, def: 60 },
-        { key: 'STEREO_W', label: 'STEREO_W', unit: '%',     min: 0,  max: 100, step: 2, def: 82 },
-        { key: 'LEVEL',    label: 'LEVEL',    unit: '%',     min: 0,  max: 100, step: 2, def: 72 },
-        { key: 'STRIKE',   label: 'STRIKE',   unit: 'STRIKE',action: true }
+        { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',   min: 45,   max: 660,  step: 1,  def: 110 },
+        { key: 'TENSION',   label: 'TENSION',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 58 },
+        { key: 'DAMPING',   label: 'DAMPING',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 46 },
+        { key: 'IMPULSE',   label: 'IMPULSE',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 64 },
+        { key: 'BEND_AMT',  label: 'BEND_AMT',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 45 },
+        { key: 'LP_CUTOFF', label: 'LP_CUTOFF', unit: 'Hz',   min: 280,  max: 5200, step: 20, def: 2400 },
+        { key: 'ECHO_FB',   label: 'ECHO_FB',   unit: '%',    min: 0,    max: 100,  step: 2,  def: 38 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 60 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',    min: 0,    max: 100,  step: 2,  def: 82 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',    min: 0,    max: 100,  step: 2,  def: 74 },
+        { key: 'STRIKE',    label: 'STRIKE',    unit: 'STRK', action: true }
       ],
       spacedrone: [
         { key: 'DRONE',    label: 'DRONE',    unit: '%',    min: 0,   max: 100, step: 2, def: 58 },
@@ -2287,22 +2797,91 @@
         { key: 'SHIMMER',   label: 'SHIMMER',   unit: '%',  min: 0,  max: 100, step: 2, def: 60 },
         { key: 'SPACE',     label: 'SPACE',     unit: '%',  min: 0,  max: 100, step: 2, def: 70 },
         { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',  min: 0,  max: 100, step: 2, def: 85 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',  min: 0,  max: 100, step: 2, def: 72 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',  min: 0,  max: 100, step: 2, def: 52 },
         { key: 'VLF_TRG',   label: 'VLF_TRG',   unit: 'TRG', action: true }
       ],
       mycelium: [
-        { key: 'MOISTURE',  label: 'MOISTURE',  unit: '%',  min: 0,   max: 100,  step: 2, def: 55 },
-        { key: 'TOXICITY',  label: 'TOXICITY',  unit: '%',  min: 0,   max: 100,  step: 2, def: 35 },
-        { key: 'SPACE',     label: 'SPACE',     unit: '%',  min: 0,   max: 100,  step: 2, def: 68 },
-        { key: 'SPORE_RM',  label: 'SPORE_RM',  unit: '%',  min: 0,   max: 100,  step: 2, def: 75 },
-        { key: 'FM_DEPTH',  label: 'FM_DEPTH',  unit: '%',  min: 0,   max: 100,  step: 2, def: 45 },
-        { key: 'SPORES',    label: 'SPORES',    unit: '%',  min: 0,   max: 100,  step: 2, def: 48 },
-        { key: 'ROOT',      label: 'ROOT',      unit: 'st', min: -12, max: 12,   step: 1, def: 0 },
-        { key: 'STEREO',    label: 'STEREO',    unit: '%',  min: 0,   max: 100,  step: 2, def: 82 },
-        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',  min: 0,   max: 100,  step: 2, def: 65 },
-        { key: 'CLK_STEP',  label: 'CLK_STEP',  unit: '',   min: 0,   max: 1,    step: 1, def: 0, toggle: true },
-        { key: 'SEED',      label: 'SEED',      unit: '',   min: 1,   max: 9999, step: 1, def: 110 },
-        { key: 'SPORE_BR',  label: 'SPORE_BR',  unit: 'TRG', action: true }
+        { key: 'MOISTURE',   label: 'MOISTURE',   unit: '%',  min: 0,   max: 100,  step: 2, def: 55 },
+        { key: 'TOXICITY',   label: 'TOXICITY',   unit: '%',  min: 0,   max: 100,  step: 2, def: 35 },
+        { key: 'WAVE_PULSE', label: 'WAVE_PULSE', unit: '%',  min: 0,   max: 100,  step: 2, def: 62 },
+        { key: 'ORBIT_3D',   label: 'ORBIT_3D',   unit: '%',  min: 0,   max: 100,  step: 2, def: 74 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',  min: 0,   max: 100,  step: 2, def: 72 },
+        { key: 'SPORE_RM',   label: 'SPORE_RM',   unit: '%',  min: 0,   max: 100,  step: 2, def: 75 },
+        { key: 'FM_DEPTH',   label: 'FM_DEPTH',   unit: '%',  min: 0,   max: 100,  step: 2, def: 52 },
+        { key: 'SPORES',     label: 'SPORES',     unit: '%',  min: 0,   max: 100,  step: 2, def: 52 },
+        { key: 'ROOT',       label: 'ROOT',       unit: 'st', min: -12, max: 12,   step: 1, def: 0 },
+        { key: 'STEREO',     label: 'STEREO',     unit: '%',  min: 0,   max: 100,  step: 2, def: 88 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',  min: 0,   max: 100,  step: 2, def: 68 },
+        { key: 'CLK_STEP',   label: 'CLK_STEP',   unit: '',   min: 0,   max: 1,    step: 1, def: 0, toggle: true },
+        { key: 'SEED',       label: 'SEED',       unit: '',   min: 1,   max: 9999, step: 1, def: 110 },
+        { key: 'SPORE_BR',   label: 'SPORE_BR',   unit: 'TRG', action: true }
+      ],
+      tibetian_bowls: [
+        { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',    min: 65,  max: 440, step: 2, def: 144 },
+        { key: 'RIM_RUB',   label: 'RIM_RUB',   unit: '%',     min: 0,   max: 100, step: 2, def: 45 },
+        { key: 'MALLET',    label: 'MALLET',    unit: '%',     min: 0,   max: 100, step: 2, def: 52 },
+        { key: 'DECAY',     label: 'DECAY',     unit: '%',     min: 0,   max: 100, step: 2, def: 76 },
+        { key: 'BEAT_DRF',  label: 'BEAT_DRF',  unit: '%',     min: 0,   max: 100, step: 2, def: 62 },
+        { key: 'OVERTONE',  label: 'OVERTONE',  unit: '%',     min: 0,   max: 100, step: 2, def: 55 },
+        { key: 'CHIME_MIX', label: 'CHIME_MIX', unit: '%',     min: 0,   max: 100, step: 2, def: 55 },
+        { key: 'BREATH',    label: 'BREATH',    unit: '%',     min: 0,   max: 100, step: 2, def: 60 },
+        { key: 'ORBIT_3D',  label: 'ORBIT_3D',  unit: '%',     min: 0,   max: 100, step: 2, def: 75 },
+        { key: 'TRANS',     label: 'TRANS',     unit: 'st',    min: -12, max: 12,  step: 1, def: 0 },
+        { key: 'SPACE',     label: 'SPACE',     unit: '%',     min: 0,   max: 100, step: 2, def: 84 },
+        { key: 'STEREO_W',  label: 'STEREO_W',  unit: '%',     min: 0,   max: 100, step: 2, def: 92 },
+        { key: 'LEVEL',     label: 'LEVEL',     unit: '%',     min: 0,   max: 100, step: 2, def: 72 },
+        { key: 'STRIKE',    label: 'STRIKE',    unit: 'STRIKE',action: true }
+      ]
+,
+      biolumineszenz: [
+        { key: 'CV0_BIAS',   label: 'CV0_BIAS',   unit: '%',     min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV1_BAND',   label: 'CV1_BAND',   unit: '%',     min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV2_SHIM',   label: 'CV2_SHIM',   unit: '%',     min: 0, max: 100, step: 2, def: 45 },
+        { key: 'WORLD',      label: 'WORLD',      unit: '0..3',  min: 0, max: 3,   step: 1, def: 0 },
+        { key: 'CHAOS',      label: 'CHAOS',      unit: '%',     min: 0, max: 100, step: 2, def: 45 },
+        { key: 'PULSE_RATE', label: 'PULSE_RATE', unit: '%',     min: 0, max: 100, step: 2, def: 50 },
+        { key: 'SHIM_TONE',  label: 'SHIM_TONE',  unit: '%',     min: 0, max: 100, step: 2, def: 50 },
+        { key: 'STEREO_W',   label: 'STEREO_W',   unit: '%',     min: 0, max: 100, step: 2, def: 90 },
+        { key: 'SPACE',      label: 'SPACE',      unit: '%',     min: 0, max: 100, step: 2, def: 65 },
+        { key: 'LEVEL',      label: 'LEVEL',      unit: '%',     min: 0, max: 100, step: 2, def: 78 },
+        { key: 'LUM_FLASH',  label: 'LUM_FLASH',  unit: 'FLASH', action: true },
+        { key: 'WORLD_NEXT', label: 'WORLD_NEXT', unit: 'WORLD', action: true },
+        { key: 'RANDOMIZE',  label: 'RANDOMIZE',  unit: 'RND',   action: true }
+      ],
+      water_bach: [
+        { key: 'CV0_BIAS', label: 'CV0_BIAS', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV1_BAND', label: 'CV1_BAND', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV2_SHIM', label: 'CV2_SHIM', unit: '%', min: 0, max: 100, step: 2, def: 45 },
+        { key: 'SPACE', label: 'SPACE', unit: '%', min: 0, max: 100, step: 2, def: 60 },
+        { key: 'LEVEL', label: 'LEVEL', unit: '%', min: 0, max: 100, step: 2, def: 70 }
+      ],
+      water_meer: [
+        { key: 'CV0_BIAS', label: 'CV0_BIAS', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV1_BAND', label: 'CV1_BAND', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV2_SHIM', label: 'CV2_SHIM', unit: '%', min: 0, max: 100, step: 2, def: 45 },
+        { key: 'SPACE', label: 'SPACE', unit: '%', min: 0, max: 100, step: 2, def: 60 },
+        { key: 'LEVEL', label: 'LEVEL', unit: '%', min: 0, max: 100, step: 2, def: 70 }
+      ],
+      water_regen: [
+        { key: 'CV0_BIAS', label: 'CV0_BIAS', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV1_BAND', label: 'CV1_BAND', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV2_SHIM', label: 'CV2_SHIM', unit: '%', min: 0, max: 100, step: 2, def: 45 },
+        { key: 'SPACE', label: 'SPACE', unit: '%', min: 0, max: 100, step: 2, def: 60 },
+        { key: 'LEVEL', label: 'LEVEL', unit: '%', min: 0, max: 100, step: 2, def: 70 }
+      ],
+      water_tropfen: [
+        { key: 'CV0_BIAS', label: 'CV0_BIAS', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV1_BAND', label: 'CV1_BAND', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV2_SHIM', label: 'CV2_SHIM', unit: '%', min: 0, max: 100, step: 2, def: 45 },
+        { key: 'SPACE', label: 'SPACE', unit: '%', min: 0, max: 100, step: 2, def: 60 },
+        { key: 'LEVEL', label: 'LEVEL', unit: '%', min: 0, max: 100, step: 2, def: 70 }
+      ],
+      water_wasserfall: [
+        { key: 'CV0_BIAS', label: 'CV0_BIAS', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV1_BAND', label: 'CV1_BAND', unit: '%', min: 0, max: 100, step: 2, def: 50 },
+        { key: 'CV2_SHIM', label: 'CV2_SHIM', unit: '%', min: 0, max: 100, step: 2, def: 45 },
+        { key: 'SPACE', label: 'SPACE', unit: '%', min: 0, max: 100, step: 2, def: 60 },
+        { key: 'LEVEL', label: 'LEVEL', unit: '%', min: 0, max: 100, step: 2, def: 70 }
       ]
     };
 
@@ -2320,17 +2899,33 @@
     const openParamPanels = new Set();
     let lastNodesCache = null;
 
+    function resolveEngineKey(engineName) {
+      if (!engineName) return 'water_esp';
+      if (NODE_PARAM_DEFS[engineName]) return engineName;
+      const low = String(engineName).toLowerCase();
+      if (NODE_PARAM_DEFS[low]) return low;
+      const found = Object.keys(NODE_PARAM_DEFS).find(k => k.toLowerCase() === low);
+      return found || low;
+    }
+
     function getParamDefsForEngine(engineName) {
-      return NODE_PARAM_DEFS[engineName] || DEFAULT_GENERIC_PARAMS;
+      const key = resolveEngineKey(engineName);
+      return NODE_PARAM_DEFS[key] || DEFAULT_GENERIC_PARAMS;
     }
 
     function getNodeEngineParams(nid, engineName) {
-      const defs = getParamDefsForEngine(engineName);
-      const saved = (nodeParamStore[nid] && nodeParamStore[nid][engineName]) || {};
+      const key = resolveEngineKey(engineName);
+      const defs = getParamDefsForEngine(key);
+      const byNode = nodeParamStore[nid] || {};
+      const mergedSaved = {
+        ...(byNode[key] || {}),
+        ...(byNode[engineName] || {}),
+        ...(byNode[String(engineName || '').toLowerCase()] || {})
+      };
       const out = {};
       for (const d of defs) {
         if (d.action) continue;
-        const raw = saved[d.key];
+        const raw = mergedSaved[d.key];
         out[d.key] = Number.isFinite(Number(raw)) ? Number(raw) : d.def;
       }
       return out;
@@ -2339,10 +2934,79 @@
     function setNodeEngineParam(nid, engineName, key, val) {
       if (!nodeParamStore[nid]) nodeParamStore[nid] = {};
       if (!nodeParamStore[nid][engineName]) nodeParamStore[nid][engineName] = {};
-      nodeParamStore[nid][engineName][key] = Number(val);
+      const numVal = Number(val);
+      nodeParamStore[nid][engineName][key] = numVal;
       try { localStorage.setItem(NODE_PARAMS_STORAGE_KEY, JSON.stringify(nodeParamStore)); } catch (_) {}
-      const valEl = document.getElementById(`pval_${nid}_${key}`);
-      if (valEl) valEl.textContent = String(val);
+      try {
+        let entry = (typeof nodeAudioMap === 'object' && nodeAudioMap) ? nodeAudioMap[nid] : null;
+        if (!entry || !entry.inst) {
+          const targetEng = String(engineName || '').toLowerCase();
+          entry = Object.values(nodeAudioMap || {}).find(
+            e => e && e.inst && String(e.engineName || '').toLowerCase() === targetEng
+          ) || null;
+        }
+        console.log('[DBG setNodeEngineParam]', { nid, engineName, key, val, numVal, hasEntry: Boolean(entry), hasInst: Boolean(entry && entry.inst), ctxState: (typeof audioCtx !== 'undefined' && audioCtx) ? audioCtx.state : 'no-ctx' });
+        if (entry && entry.inst && typeof entry.inst.update === 'function') {
+          const allParams = (typeof getNodeEngineParams === 'function')
+            ? getNodeEngineParams(nid, engineName)
+            : { ...nodeParamStore[nid][engineName] };
+          allParams[key] = numVal;
+          const nData = (typeof lastNodesCache === 'object' && lastNodesCache && lastNodesCache[nid]) || entry.latestNode || {};
+          const modAmt = Math.max(0, Math.min(2.5, parseFloat(document.getElementById('audioCvMod')?.value) || 1.0));
+          const baseHz = Math.max(35, Math.min(880, parseFloat(document.getElementById('audioBaseHz')?.value) || 110));
+          const cvs = (entry.interpCvs && entry.interpCvs.length === 4)
+            ? entry.interpCvs
+            : (entry.targetCvs || [0, 0, 0, 0]);
+          const cv0 = (Number(cvs[0]) || 0) * modAmt;
+          const cv1 = (Number(cvs[1]) || 0) * modAmt;
+          const cv2 = (Number(cvs[2]) || 0) * modAmt;
+          const cv3 = (Number(cvs[3]) || 0) * modAmt;
+          const f0 = baseHz * Math.pow(2, cv0 * 0.85);
+          const rawCvin = (allParams && (allParams.CVIN ?? allParams.cvin ?? allParams.cv_in)) ??
+            (nData && (nData.cvin ?? nData.cv_in)) ?? 0;
+          const rawGate = (allParams && (allParams.CVIN_GATE ?? allParams.cvin_gate ?? allParams.cvinGate)) ??
+            (nData && (nData.cvin_gate ?? nData.cvinGate));
+          const nowVal = (typeof audioCtx !== 'undefined' && audioCtx && Number.isFinite(audioCtx.currentTime))
+            ? audioCtx.currentTime
+            : (performance.now() / 1000);
+          const __engRes = entry.inst.update({
+            now: nowVal,
+            f0,
+            cv0,
+            cv1,
+            cv2,
+            cv3,
+            modAmt,
+            cvin: rawCvin,
+            cvinGate: rawGate,
+            changedKey: key,
+            changedVal: numVal,
+            audioCtx,
+            targetGain: entry.subBus,
+            brain: (typeof window !== 'undefined' && window.__synapsBrainState) ? window.__synapsBrainState : null,
+            params: allParams,
+            nodeId: nid,
+            nodeData: nData,
+            statusData: entry.latestStatus || null
+          });
+          if (typeof recordEngineTelemetry === 'function') {
+            recordEngineTelemetry(nid, engineName, entry.inst, __engRes);
+          }
+        }
+      } catch (_) {}
+      fetch('/api/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          node_params: {
+            [nid]: {
+              [engineName]: {
+                [key]: numVal
+              }
+            }
+          }
+        })
+      }).catch(() => {});
     }
 
     function resetNodeEngineParams(nid, engineName) {
@@ -2353,10 +3017,20 @@
       if (lastNodesCache) renderNodes(lastNodesCache);
     }
 
-    function triggerNodeParamAction(nid, engineName) {
+    function triggerNodeParamAction(nid, engineName, actionKey = '') {
       const entry = nodeAudioMap[nid];
       const nData = (lastNodesCache && lastNodesCache[nid]) || {};
       const params = getNodeEngineParams(nid, engineName);
+      if (entry && entry.inst && typeof entry.inst.onAction === 'function') {
+        entry.inst.onAction(actionKey || 'SPORE_BR', {
+          audioCtx,
+          targetGain: entry.subBus,
+          nodeId: nid,
+          nodeData: nData,
+          params,
+          modAmt: Math.max(0, Math.min(2.5, parseFloat(document.getElementById('audioCvMod')?.value) || 1.0))
+        });
+      }
       if (entry && entry.inst && typeof entry.inst.onGate === 'function') {
         entry.inst.onGate({
           audioCtx,
@@ -2399,7 +3073,7 @@
           return `
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-top:1px solid #1a2432;">
               <span style="font-family:monospace; font-size:0.76rem; color:#cbd5e1;">${d.label}</span>
-              <button type="button" class="secondary" style="padding:2px 8px; font-size:0.74rem;" onclick="triggerNodeParamAction('${nid}', '${engName}')">Trigger (${d.unit || 'TRG'})</button>
+              <button type="button" class="secondary" style="padding:2px 8px; font-size:0.74rem;" onclick="triggerNodeParamAction('${nid}', '${engName}', '${d.key}')">Trigger (${d.unit || 'TRG'})</button>
             </div>`;
         }
         const cur = vals[d.key] ?? d.def;
@@ -2411,9 +3085,11 @@
               <span style="color:#94a3b8;">${d.label}</span>
               <span id="pval_${nid}_${d.key}" style="color:#e2e8f0;">${unitStr}</span>
             </div>
-            <input type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${cur}"
+            <input id="pslider_${nid}_${d.key}" type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${cur}"
+              data-unit="${d.unit || ''}" data-toggle="${d.toggle ? '1' : '0'}"
               style="width:100%; accent-color:#38bdf8; cursor:pointer;"
-              oninput="setNodeEngineParam('${nid}', '${engName}', '${d.key}', this.value); const u = document.getElementById('pval_${nid}_${d.key}'); if (u) u.textContent = ${fmtExpr};">
+              onpointerdown="this.dataset.dragging='1'" onpointerup="delete this.dataset.dragging" onpointercancel="delete this.dataset.dragging"
+              oninput="window.markManualSliderTouch && window.markManualSliderTouch('${nid}', '${d.key}'); setNodeEngineParam('${nid}', '${engName}', '${d.key}', this.value); const u = document.getElementById('pval_${nid}_${d.key}'); if (u) u.textContent = ${fmtExpr};">
           </div>`;
       }).join('');
 
@@ -2436,7 +3112,7 @@
       if (!cfg) return;
       const fixedSel = document.getElementById('bioFixedEngine');
       if (fixedSel && !fixedSel.options.length && Array.isArray(availableEngines)) {
-        fixedSel.innerHTML = availableEngines.map(e => `<option value="${e.id}">${e.label} (${e.id})</option>`).join('');
+        syFillEngineSelect(fixedSel, availableEngines, 'all', cfg.fixed_engine || null);
       }
       const setVal = (id, val, isChk = false) => {
         const el = document.getElementById(id);
@@ -2482,11 +3158,12 @@
     async function refresh() {
       let d = null;
       try {
-        const res = await fetch('/api/status', { signal: AbortSignal.timeout(8000) });
+        const res = await fetch('/api/status', { signal: AbortSignal.timeout(25000) });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         d = await res.json();
         latestStatus = d;
         if (d && d.bio_config) syncBioFormFromStatus(d.bio_config);
+        if (d && d.mixer_state && !__serverMixerApplied) restoreMixerControls(d.mixer_state);
         const mutEl = document.getElementById('bioMutationsLog');
         const mutSt = document.getElementById('bioMutStatus');
         if (mutSt) {
@@ -2588,20 +3265,56 @@
         for (const [nid, entry] of Object.entries(nodeAudioMap)) {
           channels[nid] = { level: entry.level ?? 0.7, mute: !!entry.mute };
         }
-        localStorage.setItem(MIXER_STORAGE_KEY, JSON.stringify({
-          vol: document.getElementById('audioVol')?.value,
-          baseHz: document.getElementById('audioBaseHz')?.value,
-          cvMod: document.getElementById('audioCvMod')?.value,
+        const payload = {
+          vol: Number(document.getElementById('audioVol')?.value ?? 0.68),
+          boost: Number(document.getElementById('audioBoost')?.value ?? 1.25),
+          baseHz: Number(document.getElementById('audioBaseHz')?.value ?? 110),
+          cvMod: Number(document.getElementById('audioCvMod')?.value ?? 1.0),
+          enabled: document.getElementById('audioToggleBtn')?.textContent === 'Mixer aus',
           channels
-        }));
+        };
+        localStorage.setItem(MIXER_STORAGE_KEY, JSON.stringify(payload));
+        fetch('/api/mixer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).catch(() => {});
       } catch (_) {}
     }
 
 
-        function restoreMixerControls() {
-      if (savedMixerState.vol !== undefined && document.getElementById('audioVol')) {
-        document.getElementById('audioVol').value = savedMixerState.vol;
+    let __serverMixerApplied = false;
+    let __restoringMixer = false;
+    function restoreMixerControls(serverMixer = null) {
+      if (__restoringMixer) return;
+      __restoringMixer = true;
+      try {
+        const srcState = (__serverMixerApplied || !serverMixer || typeof serverMixer !== 'object')
+          ? savedMixerState
+          : { ...savedMixerState, ...serverMixer };
+        if (srcState.vol !== undefined && document.getElementById('audioVol')) {
+          document.getElementById('audioVol').value = srcState.vol;
+        }
+        if (srcState.boost !== undefined && document.getElementById('audioBoost')) {
+          document.getElementById('audioBoost').value = srcState.boost;
+        }
+        if (srcState.baseHz !== undefined && document.getElementById('audioBaseHz')) {
+          document.getElementById('audioBaseHz').value = srcState.baseHz;
+        }
+        if (srcState.cvMod !== undefined && document.getElementById('audioCvMod')) {
+          document.getElementById('audioCvMod').value = srcState.cvMod;
+        }
+        if (!__serverMixerApplied && serverMixer && typeof serverMixer === 'object') {
+          __serverMixerApplied = true;
+          if (serverMixer.channels && typeof serverMixer.channels === 'object') {
+            Object.assign(savedMixerState.channels || (savedMixerState.channels = {}), serverMixer.channels);
+          }
+          if (typeof updateMixerStatusText === 'function') updateMixerStatusText();
+        }
+      } finally {
+        __restoringMixer = false;
       }
+    }
       if (savedMixerState.baseHz !== undefined && document.getElementById('audioBaseHz')) {
         document.getElementById('audioBaseHz').value = savedMixerState.baseHz;
       }
@@ -2684,12 +3397,18 @@ refreshSnaps();
             await ensureNodeAudio(nid, n.engine || 'water_esp');
           }
         }
-        const vol = parseFloat(document.getElementById('audioVol')?.value) || 0.18;
+        const srvMixer = (typeof latestStatus !== 'undefined' && latestStatus && latestStatus.mixer_state)
+          ? latestStatus.mixer_state
+          : ((typeof savedMixerState !== 'undefined') ? savedMixerState : {});
+        const vol = Number(document.getElementById('audioVol')?.value ?? srvMixer.vol ?? 0.68);
+        const boost = Number(document.getElementById('audioBoost')?.value ?? srvMixer.boost ?? 1.25);
+        const shouldEnable = (srvMixer.enabled !== undefined) ? Boolean(srvMixer.enabled) : true;
         if (masterGain && audioCtx) {
-          masterGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.03);
+          const targetGain = shouldEnable ? Math.min(2.5, vol * boost) : 0.0;
+          masterGain.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.03);
         }
         const tBtn = document.getElementById('audioToggleBtn');
-        if (tBtn) tBtn.textContent = 'Mixer aus';
+        if (tBtn) tBtn.textContent = shouldEnable ? 'Mixer aus' : 'Mixer starten';
         if (typeof updateMixerStatusText === 'function') updateMixerStatusText();
       } catch (_) {}
     }
@@ -2715,7 +3434,6 @@ refreshSnaps();
       { id: 'markov_drift_cv', label: 'Markov Drift Cv' }
     ];
 
-    }
 
         function renderSparkline(hist = []) {
       if (!Array.isArray(hist) || hist.length < 2) {
@@ -3150,12 +3868,18 @@ refreshSnaps();
             await ensureNodeAudio(nid, n.engine || 'water_esp');
           }
         }
-        const vol = parseFloat(document.getElementById('audioVol')?.value) || 0.18;
+        const srvMixer = (typeof latestStatus !== 'undefined' && latestStatus && latestStatus.mixer_state)
+          ? latestStatus.mixer_state
+          : ((typeof savedMixerState !== 'undefined') ? savedMixerState : {});
+        const vol = Number(document.getElementById('audioVol')?.value ?? srvMixer.vol ?? 0.68);
+        const boost = Number(document.getElementById('audioBoost')?.value ?? srvMixer.boost ?? 1.25);
+        const shouldEnable = (srvMixer.enabled !== undefined) ? Boolean(srvMixer.enabled) : true;
         if (typeof masterGain !== 'undefined' && masterGain && typeof audioCtx !== 'undefined' && audioCtx) {
-          masterGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.03);
+          const targetGain = shouldEnable ? Math.min(2.5, vol * boost) : 0.0;
+          masterGain.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.03);
         }
         const tBtn = document.getElementById('audioToggleBtn');
-        if (tBtn) tBtn.textContent = 'Mixer aus';
+        if (tBtn) tBtn.textContent = shouldEnable ? 'Mixer aus' : 'Mixer starten';
         if (typeof updateMixerStatusText === 'function') updateMixerStatusText();
       } catch (_) {}
     }
@@ -3188,12 +3912,15 @@ refreshSnaps();
     })();</script>
 
 <!-- SYNAPS_BRAIN_PANEL -->
-<div id="synaps-brain-panel" style="position:fixed;right:14px;bottom:14px;z-index:9999;width:370px;max-height:85vh;overflow:auto;background:#11161d;color:#e6edf3;border:1px solid #2d3748;border-radius:8px;padding:10px 12px;font-family:monospace;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
-  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+<div id="synaps-brain-panel" style="position:fixed;right:14px;bottom:14px;z-index:9999;width:460px;max-width:95vw;max-height:85vh;overflow:auto;background:#11161d;color:#e6edf3;border:1px solid #2d3748;border-radius:8px;padding:10px 12px;font-family:monospace;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
     <strong style="color:#7dd3fc;">synapsBrain</strong>
-    <span id="sb-conn" style="color:#86efac;">●</span>
-  
-</div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <span id="sb-conn" style="color:#86efac;">●</span>
+      <button id="sb-min-btn" type="button" title="Minimieren / Maximieren" onclick="sbToggleMinimize()" style="padding:1px 7px;line-height:1.25;background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:4px;cursor:pointer;font-family:monospace;">−</button>
+    </div>
+  </div>
+  <div id="sb-body">
   <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;">
     <button type="button" onclick="sbSetGoal('balanced')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">balanced</button>
     <button type="button" onclick="sbSetGoal('drift')" style="padding:3px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">drift</button>
@@ -3206,11 +3933,17 @@ refreshSnaps();
     <button type="button" onclick="sbSetMode('autonomous')" style="flex:1;padding:3px 6px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">autonomous</button>
   </div>
   <!-- SYNAPS_BRAIN_CELLS_DELTAS_START -->
+<div id="synaps-brain-events-box" style="clear:both;margin-top:7px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.14);font-size:11px;line-height:1.35;">
+  <div style="font-weight:600;margin-bottom:3px;color:#93c5fd;">Brain-Events</div>
+  <div id="synaps-brain-events-list" style="max-height:76px;overflow-y:auto;padding-right:4px;font-family:monospace;white-space:nowrap;opacity:0.9;">Keine Events</div>
+</div>
 <div id="synaps-brain-extra" style="clear:both;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.14);font-size:11px;line-height:1.4;">
   <div style="font-weight:600;margin-bottom:4px;color:#93c5fd;">Virtuelle Zellen</div>
   <div id="synaps-brain-cells-list" style="max-height:96px;overflow-y:auto;padding-right:4px;font-family:monospace;white-space:nowrap;">Lade Zellen...</div>
   <div style="font-weight:600;margin-top:7px;margin-bottom:3px;color:#93c5fd;">Brain-Deltas</div>
   <div id="synaps-brain-deltas-list" style="max-height:88px;overflow-y:auto;padding-right:4px;font-family:monospace;white-space:nowrap;opacity:0.86;">Keine Deltas</div>
+  <div style="font-weight:600;margin-top:7px;margin-bottom:3px;color:#93c5fd;">Brain-Aktionen</div>
+  <div id="synaps-brain-actions-list" style="max-height:185px;overflow-y:auto;padding-right:4px;font-family:monospace;white-space:normal;overflow-wrap:anywhere;line-height:1.35;opacity:0.92;">Keine Aktionen</div>
 </div>
 <script>
 (function() {
@@ -3244,9 +3977,9 @@ refreshSnaps();
       }
 
       const deltasEl = document.getElementById('synaps-brain-deltas-list');
+      const deltas = (st && st.bridge && st.bridge.edge_weight_deltas) ? st.bridge.edge_weight_deltas : {};
+      const entries = Object.entries(deltas);
       if (deltasEl) {
-        const deltas = (st && st.bridge && st.bridge.edge_weight_deltas) ? st.bridge.edge_weight_deltas : {};
-        const entries = Object.entries(deltas);
         if (!entries.length) {
           deltasEl.textContent = 'Keine Deltas';
         } else {
@@ -3256,18 +3989,476 @@ refreshSnaps();
             .join('');
         }
       }
+
+      const actionsEl = document.getElementById('synaps-brain-actions-list');
+      if (actionsEl) {
+        window.__sbActionLog = window.__sbActionLog || [];
+        window.__sbLastSig = window.__sbLastSig || '';
+        window.__sbPrevCablesMap = window.__sbPrevCablesMap || null;
+
+        let curCables = null;
+        if (typeof latestStatus !== 'undefined' && latestStatus && Array.isArray(latestStatus.cables)) {
+          curCables = latestStatus.cables;
+        } else {
+          try {
+            const sRes = await fetch('/api/status', { cache: 'no-store' });
+            if (sRes.ok) {
+              const sJson = await sRes.json();
+              if (Array.isArray(sJson.cables)) curCables = sJson.cables;
+            }
+          } catch (_) {}
+        }
+
+        const tStr = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const pushLog = (msg) => {
+          window.__sbActionLog.unshift(`${tStr} ${msg}`);
+          if (window.__sbActionLog.length > 10) window.__sbActionLog.length = 10;
+        };
+
+        if (Array.isArray(curCables)) {
+          const nextMap = new Map();
+          curCables.forEach((c, i) => {
+            const srcN = String(c.src_node ?? c.src ?? '?').replace(/^synapsesp_/, 'n');
+            const srcP = String(c.src_port ?? '?');
+            const dstN = String(c.dst_node ?? c.dst ?? '?').replace(/^synapsesp_/, 'n');
+            const dstP = String(c.dst_port ?? '?');
+            const key = `${srcN}:${srcP}->${dstN}:${dstP}#${i}`;
+            const gain = Number(c.gain ?? 0);
+            const en = c.enabled !== false;
+            nextMap.set(key, { label: `${srcN}:${srcP}->${dstN}:${dstP}`, gain, en });
+          });
+
+          if (window.__sbPrevCablesMap) {
+            const cableEvents = [];
+            for (const [k, prev] of window.__sbPrevCablesMap.entries()) {
+              const cur = nextMap.get(k);
+              if (!cur) {
+                cableEvents.push(`-kabel ${prev.label}`);
+              } else {
+                if (Math.abs(cur.gain - prev.gain) >= 0.005) {
+                  cableEvents.push(`kabel ${cur.label} g:${prev.gain.toFixed(2)}->${cur.gain.toFixed(2)}`);
+                }
+                if (cur.en !== prev.en) {
+                  cableEvents.push(`kabel ${cur.label} ${cur.en ? 'ON' : 'OFF'}`);
+                }
+              }
+            }
+            for (const [k, cur] of nextMap.entries()) {
+              if (!window.__sbPrevCablesMap.has(k)) {
+                cableEvents.push(`+kabel ${cur.label} g:${cur.gain.toFixed(2)}`);
+              }
+            }
+            if (cableEvents.length) {
+              pushLog(`[cable] ${cableEvents.slice(0, 3).join(' | ')}`);
+            }
+          }
+          window.__sbPrevCablesMap = nextMap;
+        }
+
+        const b = (st && st.brain) ? st.brain : {};
+        const bs = (b && b.last_brain_state) ? b.last_brain_state : {};
+        const modeVal = String(b.mode ?? st?.mode ?? '-');
+        const goalVal = String(b.goal_profile ?? '-');
+        const arcVal = String(bs.arc_phase ?? st?.phase ?? '-');
+        const macroVal = (st && st.macro_mod !== null && st.macro_mod !== undefined)
+          ? Number(st.macro_mod).toFixed(3)
+          : '-';
+        const deltaSummary = entries.length
+          ? entries.slice(0, 2).map(([k, v]) => `${k.replace(/^synapsesp_/, 'n')} ${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(3)}`).join(', ') + ` [${entries.length}]`
+          : 'none';
+        const sig = `${modeVal}|${goalVal}|${arcVal}|m=${macroVal}|${deltaSummary}`;
+        if (sig !== window.__sbLastSig) {
+          window.__sbLastSig = sig;
+          pushLog(`[${modeVal}/${goalVal}/${arcVal} m=${macroVal}] ${deltaSummary}`);
+        }
+
+        actionsEl.innerHTML = window.__sbActionLog.length
+          ? window.__sbActionLog.map(line => `<div>${line}</div>`).join('')
+          : 'Keine Aktionen';
+      }
     } catch (_) {}
   }
   refreshBrainExtras();
-  window.__synapsBrainCellsDeltasTimer = setInterval(refreshBrainExtras, 1000);
+  window.__synapsBrainCellsDeltasTimer = setInterval(refreshBrainExtras, 2500);
 })();
 </script>
 <!-- SYNAPS_BRAIN_CELLS_DELTAS_END -->
   <div id="sb-metrics" style="line-height:1.45;color:#cbd5e1;white-space:pre-line;">Lade Status...</div>
+  </div>
 </div>
 <script>
+function sbToggleMinimize() {
+  const body = document.getElementById('sb-body');
+  const btn = document.getElementById('sb-min-btn');
+  if (!body || !btn) return;
+  const hidden = body.style.display === 'none';
+  body.style.display = hidden ? '' : 'none';
+  btn.textContent = hidden ? '−' : '+';
+}
+</script>
+<script>
+let sbLastSeenEventId = null;
+const BRAIN_ENGINE_ACTION_MAP = {
+  air: 'GUST_TRG',
+  aether: 'AURORA_TRG',
+  atomic: 'PULSE_TRG',
+  biorhythm: 'CELL_STIR',
+  biolumineszenz: 'LUM_FLASH',
+  bird: 'CHIRP_NOW',
+  botanica: 'SPORE_TRG',
+  cantor_gitter: 'SPLIT_TRG',
+  electronic: 'PULSE_TRG',
+  tibetian_bowls: 'STRIKE_TRG',
+  techno_drum: 'KICK_TRG',
+  solaris: 'WARP_JMP',
+  cymatics: 'STRIKE',
+  glacier: 'CRACK_IMP',
+  spacedrone: 'PULSE',
+  chaos_lab: 'BURST',
+  chrono_drift: 'SYNC_TRG',
+  diffus_kammer: 'PING_TRG',
+  elektro_statik: 'ARC_TRG',
+  ferrofluid: 'FLUX_TRG',
+  glitch: 'PULSE',
+  hydro_akustik: 'SURGE_TRG',
+  jungle: 'PULSE_TRG',
+  kaskaden_impuls: 'AVALANCHE',
+  koch_kante: 'FOLD_TRG',
+  kryo_glas: 'CRACK_TRG',
+  lorenz_rauschen: 'KICK_TRG',
+  magma: 'ERUPT',
+  magnetband: 'SPLICE',
+  mandel_orbit: 'ORBIT_TRG',
+  membran_feld: 'STRIKE',
+  mechanica: 'RELAY_TRG',
+  mycelium: 'SPORE_TRG',
+  phasor_field: 'PHASE_TRG',
+  pulsar: 'PULSE_TRG',
+  quantum_radio: 'PING',
+  resonator: 'PLUCK',
+  spektral_streuung: 'SCAT_TRG',
+  tibetan_bowls: 'STRIKE'
+};
+const BRAIN_PARAM_BOOSTS = {
+  fill: {
+    air:            { WIND_SPD: 16, GUST_AMT: 18, TONE_HZ: 140 },
+    aether:         { AURORA_HZ: 16, WHISTLER: 14, SOLAR_WND: 14, SHIMMER: 12 },
+    atomic:         { FLUX: 14, FM_IDX: 16, DECAY: 12 },
+    biorhythm:      { BREATH_RT: 14, PULSE_RT: 14, CELL_FUSE: 12, FLUID_FLOW: 12 },
+    biolumineszenz: { PULSE_RATE: 16, CHAOS: 14, SHIM_TONE: 12 },
+    solaris:        { WARP_SPD: 12, PROXIM: 10, STORM_JUP: 10 },
+    cymatics:       { STRIKE_R: 16, SCAN_SPD: 12, STIFF: 10 },
+    glacier:        { CRACK_AMT: 16, CALVE_AMT: 14, CHAOS_RATE: 12, DRIFT: 10 },
+    spacedrone:     { SWEEP: 16, DETUNE: 14, SUB: 12, DRONE: 10 },
+    bird:           { WILDNESS: 14, PACE: 18, SYRINX_NL: 14, FORMANT: 12 },
+    botanica:       { FAST_RHYTH: 18, MYCEL_CPL: 14 },
+    cantor_gitter:  { GRID_HZ: 15, ECHO_FB: 12 },
+    electronic:     { RATE_HZ: 16, FOLD_AMT: 14 },
+    techno_drum:    { HAT_OPEN: 18, GROOVE_DYN: 15 },
+    tibetian_bowls: { STRIKE_RATE: 15, BEATING_AMT: 12 },
+    membran_feld:   { IMPULSE: 16, TENSION: 14, SPACE: 12, STEREO_W: 10 },
+    chaos_lab:      { CHAOS_RT: 16, FOLD_DRV: 14, NOISE_LV: 12, RESO_FB: 10 },
+    chrono_drift:   { TEMPO_HZ: 2.2, DRIFT_AMT: 16, SUB_MIX: 12, ECHO_FB: 10 },
+    diffus_kammer: { EXCITE_AM: 16, DIFFUSE: 14, ECHO_FB: 12, AUTO_RATE: 12 },
+    elektro_statik: { SPARK_DENS: 16, SPARK_LVL: 14, CHARGE_RT: 14, CORONA_HZ: 120 },
+    ferrofluid:     { SPIKE_DENS: 16, FLUX_MOD: 14, GLIDE_AMT: 12, RESO_Q: 10 },
+    glitch:         { GLITCH: 16, RATE: 16, CHAOS: 14, FM_DEPTH: 12 },
+    hydro_akustik: { CAVIT_AMT: 16, BUB_RATE: 14, TURB_AMT: 12, VORTEX_RT: 12 },
+    jungle:        { RATE: 16, CHIRP: 16, SWEEP_AMT: 12, HUMIDITY: 10 },
+    kaskaden_impuls: { FEED_CHAOS: 16, NOISE_BURST: 14, DECAY_RT: 12, PITCH_SPREAD: 10 },
+    koch_kante:      { EDGE_AMT: 16, DRIFT_RT: 14, DETUNE_AMT: 12, LP_CUTOFF: 450 },
+    kryo_glas:       { STRESS_RT: 16, SHARD_AMT: 14, CRACK_AMT: 14, RING_DEC: 10 },
+    lorenz_rauschen: { CHAOS_SPD: 16, NOISE_AMT: 14, SIGMA_AMT: 12, FILTER_HZ: 360 },
+    magma:           { LAVA_SPD: 16, CRACKLE: 16, PLASMA: 12, HEAT_LP: 320 },
+    magnetband:      { WOW_FLT: 16, SAT_DRIVE: 14, HISS_AMT: 12, FLUTTER_SPD: 12 },
+    mandel_orbit:    { ORBIT_SPD: 16, FRACT_HARM: 14, C_SPACE: 12, LP_CUTOFF: 380 },
+    membran_feld:    { TENSION: 16, IMPULSE: 14, BEND_AMT: 12, LP_CUTOFF: 420 },
+    mycelium:        { MOISTURE: 14, WAVE_PULSE: 16, SPORES: 14, SPORE_RM: 12 },
+    mechanica:       { TICK_BPM: 16, BOUNCE: 16, STEAM: 12, GEAR_HZ: 15 },
+    phasor_field:    { BEAT_HZ: 4, HARM_AMT: 16, DRIFT_RT: 14, SPACE: 10 },
+    pulsar:          { SPIN_RT: 16, SWEEP_AMT: 16, BEAM_TONE: 180, SPACE: 10 },
+    quantum_radio:   { CW_RTTY: 16, NUM_STN: 16, STATIC: 12, BAND_BW: 12 },
+    resonator:       { BRIGHT: 16, RING_SEC: 14, DETUNE: 12, SPACE: 10 },
+    spektral_streuung: { SPREAD_RT: 16, CHAOS_MOD: 16, RES_Q: 12, SPACE: 10 },
+    tibetan_bowls: { SPACE: 12, STEREO_W: 12, LEVEL: 6 },
+  },
+  swell: {
+    air:            { SPACE: 18, STEREO_W: 14, RESO: 14, LEVEL: 10 },
+    aether:         { SPACE: 10, STEREO_W: 10, SHIMMER: 10, SOLAR_WND: 8, LEVEL: -6 },
+    atomic:         { SPACE: 16, STEREO_W: 14, DECAY: 12, LEVEL: 8 },
+    biorhythm:      { SPACE: 10, STEREO_W: 8, DRIFT_MIX: 10, SUB_DEPTH: 8, LEVEL: -6 },
+    biolumineszenz: { SPACE: 16, STEREO_W: 14, SHIM_TONE: 12, LEVEL: 8 },
+    solaris:        { SPACE: 12, STEREO_W: 10, RING_SAT: 10, LEVEL: 4 },
+    cymatics:       { SPACE: 16, DEEP_ROOM: 14, STEREO_W: 10, LEVEL: -6 },
+    glacier:        { SPACE: 14, ECHO_DECAY: 14, SHIMMER: 12, STEREO_W: 10, LEVEL: -4 },
+    spacedrone:     { SPACE: 16, DRONE: 14, SUB: 12, STEREO: 10, LEVEL: -4 },
+    bird:           { ROOM_SIZE: 18, DEPTH_EXT: 16, STEREO_W: 12, WARMTH: 10 },
+    botanica:       { CANOPY_LP: 16, ROOM_SPACE: 18, REVERB_FB: 12 },
+    cantor_gitter:  { TONE_LP: 16, SPACE: 18, DEEP_TAIL: 14 },
+    electronic:     { CUTOFF_HZ: 18, SPACE: 16, FEEDBACK: 12 },
+    techno_drum:    { CUTOFF_HZ: 16, SPACE: 16, DRIVE_AMT: 12 },
+    tibetian_bowls: { TONE_LP: 16, ROOM_SPACE: 18, SUSTAIN_SEC: 14 },
+    membran_feld:   { SPACE: 16, STEREO_W: 14, DAMPING: -10, LEVEL: -4 },
+    chaos_lab:      { SPACE: 16, DEEP_ROOM: 14, CUTOFF: 12, LEVEL: -4 },
+    chrono_drift:   { SPACE: 16, STEREO_W: 14, TONE_LP: 450, LEVEL: -4 },
+    diffus_kammer: { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    elektro_statik: { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    ferrofluid:     { SPACE: 16, STEREO_W: 14, ROOM_FB: 12, LEVEL: -4 },
+    glitch:         { SPACE: 16, ECHO_FB: 14, TONE: 12, LEVEL: -4 },
+    hydro_akustik: { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    jungle:        { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    kaskaden_impuls: { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    koch_kante:      { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    kryo_glas:       { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    lorenz_rauschen: { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    magma:           { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    magnetband:      { LOOP_SP: 16, STEREO_W: 14, LOOP_FB: 12, LEVEL: -4 },
+    mandel_orbit:    { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    membran_feld:    { SPACE: 16, STEREO_W: 14, ECHO_FB: 12, LEVEL: -4 },
+    mycelium:        { SPACE: 16, STEREO: 12, MOISTURE: 10, LEVEL: -4 },
+    mechanica:       { SPACE: 16, STEREO_W: 14, STEAM: 10, LEVEL: -4 },
+    phasor_field:    { SPACE: 16, STEREO_W: 14, DRIFT_RT: 10, LEVEL: -4 },
+    pulsar:          { SPACE: 16, STEREO_W: 14, SWEEP_AMT: 10, LEVEL: -4 },
+    quantum_radio:   { SPACE: 16, STEREO_W: 14, FADING: 12, LEVEL: -4 },
+    resonator:       { SPACE: 16, STEREO_W: 14, RING_SEC: 12, LEVEL: -4 },
+    spektral_streuung: { SPACE: 16, STEREO_W: 14, CHAOS_MOD: 10, LEVEL: -4 },
+    tibetan_bowls: { SPACE: 16, STEREO_W: 14, LEVEL: -4 },
+  },
+  shift: {
+    air:            { TONE_HZ: -120, WIND_SPD: 12, GUST_AMT: 14, SPACE: 10 },
+    aether:         { AURORA_HZ: -12, WHISTLER: 12, SOLAR_WND: 10, SPACE: 10 },
+    atomic:         { CAR_HZ: -30, FLUX: 10, SPACE: 10 },
+    biorhythm:      { BREATH_RT: -10, DRIFT_MIX: 12, CHAOS: 10, SPACE: 10 },
+    biolumineszenz: { SHIM_TONE: -12, PULSE_RATE: 10, SPACE: 10 },
+    solaris:        { DOPPLER: 12, WARP_SPD: -8, SPACE: 10 },
+    cymatics:       { STIFF: -10, SCAN_SPD: 12, SCAN_DEP: 12, SPACE: 10 },
+    glacier:        { DRIFT: 12, SHIMMER: 12, SPACE: 10, CRACK_AMT: -8 },
+    spacedrone:     { DETUNE: 12, SWEEP: 12, SPACE: 10, DRONE: -8 },
+    membran_feld:   { TENSION: 14, DAMPING: 12, SPACE: 10, IMPULSE: -8 },
+    chaos_lab:      { DRIFT_SLW: 14, CHAOS_RT: 12, STEREO_W: 10, FOLD_DRV: -8 },
+    chrono_drift:   { PULL_LOCK: 16, DRIFT_AMT: 14, ECHO_FB: 10, TEMPO_HZ: -0.8 },
+    diffus_kammer: { DRIFT_RT: 14, DIFFUSE: 12, SPACE: 10, EXCITE_AM: -8 },
+    elektro_statik: { CORONA_HZ: 140, ARC_DECAY: 12, HUM_AMT: 10, SPARK_DENS: -8 },
+    ferrofluid:     { VISCOSITY: 14, FLUX_MOD: 12, GLIDE_AMT: 10, SPIKE_DENS: -8 },
+    glitch:         { ENTANGLE: 14, SLICE_LEN: 14, CHAOS: 12, RATE: -8 },
+    hydro_akustik: { VORTEX_RT: 14, PIPE_LP: 320, TURB_AMT: 10, CAVIT_AMT: -8 },
+    jungle:        { HUMIDITY: 14, AMBIENT_LP: 240, SWEEP_AMT: 12, RATE: -8 },
+    kaskaden_impuls: { PITCH_SPREAD: 14, BURST_LP: 280, DECAY_RT: 10, FEED_CHAOS: -8 },
+    koch_kante:      { DRIFT_RT: 14, DETUNE_AMT: 14, LP_CUTOFF: 320, EDGE_AMT: -8 },
+    kryo_glas:       { RING_DEC: 14, LP_CUTOFF: 420, CRACK_AMT: 10, STRESS_RT: -8 },
+    lorenz_rauschen: { RHO_DRIFT: 14, KICK_DECAY: 12, SIGMA_AMT: 10, CHAOS_SPD: -8 },
+    magma:           { PLASMA: 14, PLASMA_HZ: 260, ERUPT_DEC: 12, LAVA_SPD: -8 },
+    magnetband:      { FLUTTER_SPD: 14, HISS_LP: 340, HISS_AMT: 10, SAT_DRIVE: -8 },
+    mandel_orbit:    { C_SPACE: 14, ESCAPE_DEC: 12, LP_CUTOFF: 320, ORBIT_SPD: -8 },
+    membran_feld:    { BEND_AMT: 14, DAMPING: -10, LP_CUTOFF: 340, IMPULSE: 10 },
+    mycelium:        { TOXICITY: 16, ORBIT_3D: 14, FM_DEPTH: 14, ROOT: 2 },
+    mechanica:       { BOUNCE: 14, TICK_BPM: 12, GEAR_HZ: 20, STEAM: -8 },
+    phasor_field:    { BASE_HZ: 24, BEAT_HZ: 3, HARM_AMT: 12, DRIFT_RT: 12 },
+    pulsar:          { SUB_HZ: 12, BEAM_TONE: 240, SWEEP_AMT: 14, SPIN_RT: 10 },
+    quantum_radio:   { TUNING: 14, SSB_VOX: 14, BAND_BW: 14, FADING: 10 },
+    resonator:       { PITCH_HZ: 24, DETUNE: 16, BRIGHT: 12, RING_SEC: -8 },
+    spektral_streuung: { CENTER_HZ: 160, SPREAD_RT: 14, CHAOS_MOD: 14, RES_Q: 10 },
+    tibetan_bowls: { STEREO_W: 12, SPACE: 10 },
+  },
+  pulse: {
+    air:            { GUST_AMT: 16, RESO: 12, LEVEL: 12 },
+    aether:         { WHISTLER: 10, SHIMMER: 8, SOLAR_WND: 8, LEVEL: -4 },
+    atomic:         { FM_IDX: 14, FLUX: 12, LEVEL: 8 },
+    biorhythm:      { PULSE_RT: 14, CELL_FUSE: 10, SUB_DEPTH: 8, LEVEL: -4 },
+    biolumineszenz: { PULSE_RATE: 16, CHAOS: 12, LEVEL: 8 },
+    solaris:        { DOPPLER: 14, STORM_JUP: 14, RING_SAT: 10, LEVEL: 4 },
+    cymatics:       { STRIKE_R: 16, STIFF: 12, SCAN_SPD: 10, LEVEL: -6 },
+    glacier:        { CRACK_AMT: 16, CALVE_AMT: 12, CHAOS_RATE: 12, LEVEL: -4 },
+    spacedrone:     { SWEEP: 16, SUB: 14, DETUNE: 10, LEVEL: -4 },
+    membran_feld:   { IMPULSE: 16, TENSION: 12, STEREO_W: 10, LEVEL: -4 },
+    chaos_lab:      { CHAOS_RT: 16, FOLD_DRV: 12, RESO_FB: 12, LEVEL: -4 },
+    chrono_drift:   { TEMPO_HZ: 1.8, SUB_MIX: 14, PULL_LOCK: 12, LEVEL: -4 },
+    diffus_kammer: { EXCITE_AM: 16, AUTO_RATE: 14, DAMP_HZ: 350, LEVEL: -4 },
+    elektro_statik: { CHARGE_RT: 16, SPARK_LVL: 14, CORONA_HZ: 90, LEVEL: -4 },
+    ferrofluid:     { SPIKE_DENS: 16, GLIDE_AMT: 14, RESO_Q: 12, LEVEL: -4 },
+    glitch:         { GLITCH: 16, RATE: 14, FM_DEPTH: 12, LEVEL: -4 },
+    hydro_akustik: { CAVIT_AMT: 16, BUB_RATE: 14, FLOW_HZ: 18, LEVEL: -4 },
+    jungle:        { CHIRP: 16, RATE: 14, SWEEP_AMT: 12, LEVEL: -4 },
+    kaskaden_impuls: { FEED_CHAOS: 16, NOISE_BURST: 12, POP_PITCH: 140, LEVEL: -4 },
+    koch_kante:      { EDGE_AMT: 16, DETUNE_AMT: 12, BASE_HZ: 16, LEVEL: -4 },
+    kryo_glas:       { SHARD_AMT: 16, CRACK_AMT: 14, STRESS_RT: 12, LEVEL: -4 },
+    lorenz_rauschen: { NOISE_AMT: 16, CHAOS_SPD: 14, KICK_DECAY: 12, LEVEL: -4 },
+    magma:           { CRACKLE: 16, PLASMA: 14, ERUPT_DEC: 12, LEVEL: -4 },
+    magnetband:      { SAT_DRIVE: 16, WOW_FLT: 14, FLUTTER_SPD: 12, LEVEL: -4 },
+    mandel_orbit:    { FRACT_HARM: 16, ORBIT_SPD: 14, ESCAPE_DEC: 12, LEVEL: -4 },
+    membran_feld:    { IMPULSE: 16, TENSION: 14, BEND_AMT: 12, LEVEL: -4 },
+    mycelium:        { WAVE_PULSE: 16, SPORES: 16, SPORE_RM: 12, LEVEL: -4 },
+    mechanica:       { BOUNCE: 16, TICK_BPM: 14, STEAM: 12, LEVEL: -4 },
+    phasor_field:    { BEAT_HZ: 5, HARM_AMT: 16, STEREO_W: 12, LEVEL: -4 },
+    pulsar:          { SPIN_RT: 18, SWEEP_AMT: 16, STEREO_W: 12, LEVEL: -4 },
+    quantum_radio:   { CW_RTTY: 16, NUM_STN: 14, STATIC: 14, LEVEL: -4 },
+    resonator:       { BRIGHT: 16, DETUNE: 14, STEREO_W: 12, LEVEL: -4 },
+    spektral_streuung: { SPREAD_RT: 16, CHAOS_MOD: 16, STEREO_W: 12, LEVEL: -4 },
+    tibetan_bowls: { STEREO_W: 14, SPACE: 10, LEVEL: -4 },
+  }
+};
+
+function syncEngineParamSliderUi(nid, key, val) {
+  const safeKey = String(key || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const candidates = [
+    `pslider_${nid}_${key}`,
+    `pslider_${nid}_${safeKey}`,
+    `param_${nid}_${key}`,
+    `param_${nid}_${safeKey}`
+  ];
+  for (const id of candidates) {
+    const el = document.getElementById(id);
+    if (el && ('value' in el)) {
+      if (el.dataset && el.dataset.dragging === '1') continue;
+      if (document.activeElement === el) continue;
+      el.value = String(val);
+      const u = document.getElementById(`pval_${nid}_${key}`) || document.getElementById(`pval_${nid}_${safeKey}`);
+      if (u) {
+        if (el.dataset && el.dataset.toggle === '1') {
+          u.textContent = Number(val) ? 'ON' : 'OFF';
+        } else {
+          const unit = (el.dataset && el.dataset.unit) ? ' ' + el.dataset.unit : '';
+          u.textContent = `${val}${unit}`;
+        }
+      }
+    }
+  }
+  const valCandidates = [
+    `pval_${nid}_${key}`,
+    `pval_${nid}_${safeKey}`,
+    `pout_${nid}_${key}`,
+    `pout_${nid}_${safeKey}`
+  ];
+  for (const vid of valCandidates) {
+    const vel = document.getElementById(vid);
+    if (vel) vel.textContent = String(val);
+  }
+  const card = document.querySelector(`[data-node-id="${nid}"], #node_${nid}`);
+  if (card) {
+    card.querySelectorAll('input[type="range"]').forEach((inp) => {
+      const attrMatch = (inp.dataset.paramKey || inp.dataset.key || inp.name || '') === key;
+      const idMatch = inp.id && inp.id.endsWith(`_${key}`);
+      if (attrMatch || idMatch) {
+        inp.value = String(val);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  }
+}
+
+function applyBrainEventParamMod(nid, engName, evType, intensity, params) {
+  if (typeof setNodeEngineParam !== 'function' || typeof getParamDefsForEngine !== 'function') return;
+  const canonEng = (typeof resolveEngineKey === 'function')
+    ? String(resolveEngineKey(engName) || engName || '').toLowerCase()
+    : String(engName || '').toLowerCase();
+  const boostMap = (BRAIN_PARAM_BOOSTS[evType] && (BRAIN_PARAM_BOOSTS[evType][canonEng] || BRAIN_PARAM_BOOSTS[evType][engName])) || null;
+  if (!boostMap) return;
+  const defs = getParamDefsForEngine(canonEng) || [];
+  const defByKey = Object.fromEntries(defs.filter(d => d && !d.action).map(d => [d.key, d]));
+  const scale = Math.max(0.2, Math.min(1.15, intensity));
+  const nowMs = performance.now();
+  const manualMap = window.__manualSliderTs || {};
+  for (const [k, delta] of Object.entries(boostMap)) {
+    const def = defByKey[k];
+    if (!def) continue;
+    const slider = document.getElementById(`pslider_${nid}_${k}`);
+    if (slider && (slider.dataset.dragging === '1' || document.activeElement === slider)) continue;
+    if (nowMs - (manualMap[`${nid}:${k}`] || 0) < 4000) continue;
+
+    const minV = Number.isFinite(Number(def.min)) ? Number(def.min) : 0;
+    const maxV = Number.isFinite(Number(def.max)) ? Number(def.max) : 100;
+    const span = Math.max(1, maxV - minV);
+    const stepV = Number.isFinite(Number(def.step)) && Number(def.step) > 0 ? Number(def.step) : 1;
+    const curV = Number((params && k in params ? params[k] : undefined) ?? def.def ?? minV);
+    const anchorV = Number.isFinite(Number(def.def)) ? Number(def.def) : (minV + span * 0.5);
+
+    const highRatio = (curV - minV) / span;
+    const overSat = highRatio > 0.80;
+    const satAtten = (delta > 0 && highRatio > 0.70) ? Math.max(0.0, (0.88 - highRatio) / 0.18) : 1.0;
+    const pullRate = overSat ? 0.35 : 0.16;
+    const pullBack = (anchorV - curV) * pullRate;
+    const rawNext = curV + delta * scale * satAtten + pullBack;
+
+    const satFloor = minV + span * 0.08;
+    const satCeil = (k === 'LEVEL') ? (minV + span * 0.84) : (minV + span * 0.88);
+    const snapped = Math.round(rawNext / stepV) * stepV;
+    const clamped = Math.max(satFloor, Math.min(satCeil, Math.max(minV, Math.min(maxV, snapped))));
+    if (clamped !== curV) {
+      setNodeEngineParam(nid, canonEng, k, clamped);
+      syncEngineParamSliderUi(nid, k, clamped);
+      if (params) params[k] = clamped;
+    }
+  }
+}
+
+const sbRecentEvents = [];
+function renderBrainEventLog(ev) {
+  if (!ev || typeof ev !== 'object') return;
+  const evId = ev.id ?? ev.ts ?? Date.now();
+  const evType = String(ev.type || 'event');
+  const intensityVal = Number(ev.intensity);
+  const intensityStr = Number.isFinite(intensityVal) ? intensityVal.toFixed(2) : '-';
+  const tsRaw = Number(ev.ts);
+  const dateObj = Number.isFinite(tsRaw) ? new Date(tsRaw > 1e12 ? tsRaw : tsRaw * 1000) : new Date();
+  const timeStr = dateObj.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const entryKey = `${evId}:${evType}:${timeStr}`;
+  if (!sbRecentEvents.some(x => x.key === entryKey)) {
+    sbRecentEvents.unshift({ key: entryKey, text: `${timeStr} | ${evType} | int=${intensityStr}` });
+    if (sbRecentEvents.length > 8) sbRecentEvents.length = 8;
+  }
+  const box = document.getElementById('synaps-brain-events-list');
+  if (box) {
+    box.innerHTML = sbRecentEvents.map(x => `<div>${x.text}</div>`).join('');
+  }
+}
+
+function dispatchBrainEventToEngines(ev, brainState = {}) {
+  if (!ev || typeof ev !== 'object') return;
+  const evId = ev.id ?? ev.ts;
+  if (evId === undefined || evId === null || evId === sbLastSeenEventId) return;
+  sbLastSeenEventId = evId;
+  renderBrainEventLog(ev);
+  const evType = String(ev.type || '').toLowerCase();
+  if (!['shift', 'fill', 'swell', 'pulse'].includes(evType)) return;
+  const intensity = Math.max(0.05, Math.min(1.5, Number(ev.intensity ?? 0.75) || 0.75));
+  if (typeof nodeAudioMap !== 'object' || !nodeAudioMap) return;
+  for (const [nid, entry] of Object.entries(nodeAudioMap)) {
+    const rawEngName = entry && entry.engineName;
+    const engKey = String(rawEngName || '').toLowerCase();
+    const actionKey = BRAIN_ENGINE_ACTION_MAP[engKey] || BRAIN_ENGINE_ACTION_MAP[rawEngName];
+    if (!actionKey) continue;
+    const nData = (typeof lastNodesCache === 'object' && lastNodesCache && lastNodesCache[nid]) || {};
+    const params = (typeof getNodeEngineParams === 'function') ? getNodeEngineParams(nid, engKey) : {};
+    applyBrainEventParamMod(nid, engKey, evType, intensity, params);
+    const baseMod = Math.max(0, Math.min(2.5, parseFloat(document.getElementById('audioCvMod')?.value) || 1.0));
+    const ctx = {
+      audioCtx,
+      targetGain: entry.subBus,
+      nodeId: nid,
+      nodeData: nData,
+      params,
+      modAmt: Math.max(0.05, Math.min(2.5, baseMod * intensity)),
+      brainEvent: { id: evId, type: evType, intensity, ts: ev.ts ?? null },
+      brainState
+    };
+    if (entry.inst && typeof entry.inst.onAction === 'function') {
+      entry.inst.onAction(actionKey, ctx);
+    }
+    if ((evType === 'pulse' || evType === 'fill') && entry.inst && typeof entry.inst.onGate === 'function') {
+      entry.inst.onGate(ctx);
+    }
+  }
+}
 async function sbRefresh() {
   try {
+    const __telSnap = window.__synapsAudioTelemetry || null;
+    if (__telSnap && (__telSnap.master.activeNodes > 0 || Object.keys(__telSnap.engines || {}).length > 0)) {
+      fetch('/api/brain/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(__telSnap)
+      }).catch(() => {});
+    }
     const r = await fetch('/api/brain/status', { cache: 'no-store' });
     const d = await r.json();
     const conn = !!(d.bridge && d.bridge.connected);
@@ -3276,14 +4467,261 @@ async function sbRefresh() {
       elConn.textContent = conn ? '● live' : '● offline';
       elConn.style.color = conn ? '#86efac' : '#f87171';
     }
-    const st = (d.brain && d.brain.last_brain_state) || {};
-    const goal = (d.brain && d.brain.goal_profile) || (d.bridge && d.bridge.goal_profile) || '-';
-    const mode = (d.brain && d.brain.mode) || (d.bridge && d.bridge.mode) || '-';
-    const fmt = (v) => (typeof v === 'number' ? v.toFixed(3) : '-');
+    const br = d.bridge || {};
+    const st = br.brain_state || (d.brain && d.brain.last_brain_state) || {};
+    const ev = st.last_event || (d.brain && d.brain.last_event) || null;
+    dispatchBrainEventToEngines(ev, st);
+    window.__synapsBrainState = st;
+    const __manualSliderTs = window.__manualSliderTs || (window.__manualSliderTs = {});
+    const __brainSliderBase = window.__brainSliderBase || (window.__brainSliderBase = {});
+
+    window.markManualSliderTouch = function(nid, key) {
+      __manualSliderTs[`${nid}:${key}`] = performance.now();
+      delete __brainSliderBase[`${nid}:${key}`];
+    };
+
+    function applyBrainSliderModulation(brainState) {
+      if (!brainState || typeof brainState !== 'object') return;
+      const modeStr = String(brainState.mode || 'co-pilot');
+      if (!['co-pilot', 'autonomous'].includes(modeStr)) return;
+      let nodes = (typeof lastNodesCache === 'object' && lastNodesCache) ? Object.values(lastNodesCache) : [];
+      if (!nodes.length && typeof nodeAudioMap === 'object' && nodeAudioMap) {
+        nodes = Object.values(nodeAudioMap).filter(Boolean).map(e => ({
+          id: e.nid || e.nodeId,
+          engine: e.engineName || e.engine || ''
+        }));
+      }
+      if (!nodes.length) return;
+
+      const en = Number(brainState.energy ?? 0.5);
+      const te = Number(brainState.tension ?? 0.2);
+      const no = Number(brainState.novelty ?? 0.2);
+      const dr = Number(brainState.drift_rate ?? 0.2);
+      const wa = Number(brainState.warmth ?? 0.5);
+      if (![en, te, no, dr, wa].every(Number.isFinite)) return;
+
+      const tSec = performance.now() * 0.001;
+      const nowMs = performance.now();
+
+      for (const n of nodes) {
+        const nid = n && n.id;
+        if (!nid) continue;
+        const audioEntry = (typeof nodeAudioMap === 'object' && nodeAudioMap && nodeAudioMap[nid]) ? nodeAudioMap[nid] : null;
+        const engName = String(
+          n.engine ||
+          (audioEntry && (audioEntry.engineName || audioEntry.engine)) ||
+          (typeof _nodeEngines !== 'undefined' && _nodeEngines && _nodeEngines[nid]) ||
+          ''
+        ).toLowerCase();
+        const supportedBrainMod = new Set([
+          'aether', 'phasor_field', 'mechanica', 'pulsar', 'quantum_radio', 'resonator', 'schumann', 'spektral_streuung', 'tibetan_bowls', 'chaos_lab', 'chrono_drift', 'diffus_kammer', 'electronic', 'ferrofluid', 'glitch', 'mycelium', 'air', 'atomic', 'biolumineszenz', 'biorhythm', 'bird', 'botanica', 'cantor_gitter', 'cymatics', 'elektro_statik', 'glacier', 'hydro_akustik', 'jungle', 'kaskaden_impuls', 'koch_kante', 'kryo_glas', 'lorenz_rauschen', 'magma', 'magnetband', 'mandel_orbit', 'membran_feld', 'solaris', 'spacedrone', 'stochastik_regen', 'subterranea', 'techno_drum', 'tectonic', 'water', 'water_bach', 'water_meer', 'water_regen', 'water_tropfen', 'water_wasserfall', 'zeta']);
+        if (!supportedBrainMod.has(engName)) continue;
+
+        const defs = (typeof getParamDefsForEngine === 'function') ? getParamDefsForEngine(engName) : [];
+        for (const d of defs) {
+          if (!d || d.action || d.toggle) continue;
+          const slider = document.getElementById(`pslider_${nid}_${d.key}`);
+          if (!slider) continue;
+          if (slider.dataset.dragging === '1' || document.activeElement === slider) continue;
+          const lastTouch = __manualSliderTs[`${nid}:${d.key}`] || 0;
+          if (nowMs - lastTouch < 4000) continue;
+
+          const minV = Number(slider.min ?? d.min ?? 0);
+          const maxV = Number(slider.max ?? d.max ?? 100);
+          const stepV = Math.max(0.01, Number(slider.step ?? d.step ?? 1));
+          const span = Math.max(1, maxV - minV);
+
+          const bKey = `${nid}:${d.key}`;
+          const curStored = Number(nodeParamStore?.[nid]?.[engName]?.[d.key] ?? slider.value ?? d.def ?? minV);
+          if (__brainSliderBase[bKey] === undefined) {
+            const safeInit = Number.isFinite(curStored) ? curStored : Number(d.def ?? (minV + span * 0.5));
+            __brainSliderBase[bKey] = Math.min(minV + span * 0.85, Math.max(minV + span * 0.10, safeInit));
+          }
+          const baseV = __brainSliderBase[bKey];
+
+          let biasNorm = 0;
+          if (d.key === 'AURORA_HZ') biasNorm = (en - 0.5) * 0.28 + (wa - 0.5) * 0.14 + Math.sin(tSec * 0.45) * 0.08;
+          else if (d.key === 'WHISTLER') biasNorm = (te - 0.35) * 0.36 + (dr - 0.25) * 0.20 + Math.sin(tSec * 0.65 + 1.1) * 0.10;
+          else if (d.key === 'SOLAR_WND') biasNorm = (en - 0.5) * 0.34 + (dr - 0.25) * 0.22 + Math.cos(tSec * 0.52) * 0.10;
+          else if (d.key === 'SHIMMER') biasNorm = (no - 0.3) * 0.36 + (wa - 0.5) * 0.14 + Math.sin(tSec * 0.78 + 2.0) * 0.10;
+          else if (d.key === 'SPACE') biasNorm = (no - 0.3) * 0.24 + (wa - 0.5) * 0.16 + Math.cos(tSec * 0.37) * 0.08;
+          else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.24 + Math.sin(tSec * 0.41 + 0.5) * 0.08;
+          else if (d.key === 'LEVEL') biasNorm = (en - 0.5) * 0.12;
+          else if (engName === 'glitch') {
+            if (d.key === 'GLITCH') biasNorm = (te - 0.35) * 0.34 + (no - 0.30) * 0.14;
+            else if (d.key === 'RATE') biasNorm = (en - 0.5) * 0.30 + (te - 0.35) * 0.14;
+            else if (d.key === 'CHAOS') biasNorm = (te - 0.35) * 0.30 + Math.sin(tSec * 0.49) * 0.08;
+            else if (d.key === 'ENTANGLE') biasNorm = (dr - 0.25) * 0.28 + Math.cos(tSec * 0.41) * 0.08;
+            else if (d.key === 'FM_DEPTH') biasNorm = (te - 0.35) * 0.24 + (no - 0.30) * 0.12;
+            else if (d.key === 'TONE') biasNorm = (en - 0.5) * 0.24 + (no - 0.30) * 0.12;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'ECHO_FB') biasNorm = (no - 0.30) * 0.22;
+          }
+          else if (engName === 'mycelium') {
+            if (d.key === 'MOISTURE') biasNorm = (wa - 0.5) * 0.30 + (en - 0.5) * 0.12;
+            else if (d.key === 'TOXICITY') biasNorm = (te - 0.35) * 0.28 - (wa - 0.5) * 0.10;
+            else if (d.key === 'WAVE_PULSE') biasNorm = (en - 0.5) * 0.28 + Math.sin(tSec * 0.33) * 0.08;
+            else if (d.key === 'ORBIT_3D') biasNorm = (dr - 0.25) * 0.28 + Math.cos(tSec * 0.43) * 0.08;
+            else if (d.key === 'SPORES') biasNorm = (no - 0.30) * 0.28 + (te - 0.35) * 0.12;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+          }
+          else if (engName === 'diffus_kammer') {
+            if (d.key === 'DIFFUSE') biasNorm = (no - 0.30) * 0.28 + (wa - 0.5) * 0.14;
+            else if (d.key === 'DRIFT_RT') biasNorm = (dr - 0.25) * 0.28 + Math.sin(tSec * 0.39) * 0.08;
+            else if (d.key === 'EXCITE_AM') biasNorm = (en - 0.5) * 0.28 + (te - 0.35) * 0.14;
+            else if (d.key === 'DAMP_HZ') biasNorm = (en - 0.5) * 0.24 + (no - 0.30) * 0.12;
+            else if (d.key === 'ECHO_FB') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'electronic') {
+            if (d.key === 'TEMPO') biasNorm = (en - 0.5) * 0.30 + (te - 0.35) * 0.14;
+            else if (d.key === 'FOLD_AMT') biasNorm = (te - 0.35) * 0.32 + (no - 0.30) * 0.12;
+            else if (d.key === 'BREATH') biasNorm = (wa - 0.5) * 0.22 + Math.sin(tSec * 0.35) * 0.08;
+            else if (d.key === 'ORBIT_3D') biasNorm = (dr - 0.25) * 0.26 + Math.cos(tSec * 0.47) * 0.08;
+            else if (d.key === 'CUTOFF_HZ') biasNorm = (en - 0.5) * 0.24 + (no - 0.30) * 0.12;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'ferrofluid') {
+            if (d.key === 'SPIKE_DENS') biasNorm = (te - 0.35) * 0.34 + (en - 0.5) * 0.12;
+            else if (d.key === 'VISCOSITY') biasNorm = (wa - 0.5) * 0.26 - (te - 0.35) * 0.12;
+            else if (d.key === 'FLUX_MOD') biasNorm = (en - 0.5) * 0.28 + Math.sin(tSec * 0.53) * 0.08;
+            else if (d.key === 'GLIDE_AMT') biasNorm = (dr - 0.25) * 0.26 + Math.cos(tSec * 0.43) * 0.08;
+            else if (d.key === 'RESO_Q') biasNorm = (te - 0.35) * 0.26;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'chrono_drift') {
+            if (d.key === 'TEMPO_HZ') biasNorm = (en - 0.5) * 0.28 + (te - 0.35) * 0.14;
+            else if (d.key === 'DRIFT_AMT') biasNorm = (dr - 0.25) * 0.32 + Math.sin(tSec * 0.45) * 0.08;
+            else if (d.key === 'PULL_LOCK') biasNorm = (en - 0.5) * 0.24 - (te - 0.35) * 0.14;
+            else if (d.key === 'TONE_HZ') biasNorm = (en - 0.5) * 0.20 + Math.cos(tSec * 0.41) * 0.07;
+            else if (d.key === 'TONE_LP') biasNorm = (en - 0.5) * 0.24 + (no - 0.30) * 0.12;
+            else if (d.key === 'SUB_MIX') biasNorm = (wa - 0.5) * 0.22 + (en - 0.5) * 0.12;
+            else if (d.key === 'ECHO_FB') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'chaos_lab') {
+            if (d.key === 'CHAOS_RT') biasNorm = (te - 0.35) * 0.34 + (en - 0.5) * 0.14;
+            else if (d.key === 'FOLD_DRV') biasNorm = (te - 0.35) * 0.30 + (no - 0.30) * 0.14;
+            else if (d.key === 'CUTOFF') biasNorm = (en - 0.5) * 0.24 + (no - 0.30) * 0.12;
+            else if (d.key === 'DRIFT_SLW') biasNorm = (dr - 0.25) * 0.28 + Math.sin(tSec * 0.37) * 0.08;
+            else if (d.key === 'RESO_FB') biasNorm = (te - 0.35) * 0.26;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'DEEP_ROOM') biasNorm = (wa - 0.5) * 0.22 + (no - 0.30) * 0.12;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'tibetan_bowls') {
+            if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.24 + (wa - 0.5) * 0.14;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.22 + Math.cos(tSec * 0.43) * 0.08;
+            else biasNorm = (en - 0.5) * 0.22 + (wa - 0.5) * 0.14;
+          }
+          else if (engName === 'spektral_streuung') {
+            if (d.key === 'CENTER_HZ') biasNorm = (en - 0.5) * 0.24 + Math.sin(tSec * 0.45) * 0.08;
+            else if (d.key === 'SPREAD_RT') biasNorm = (en - 0.5) * 0.30 + (te - 0.35) * 0.14;
+            else if (d.key === 'CHAOS_MOD') biasNorm = (no - 0.30) * 0.32 + (te - 0.35) * 0.14;
+            else if (d.key === 'RES_Q') biasNorm = (te - 0.35) * 0.28 + Math.cos(tSec * 0.57) * 0.08;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'phasor_field') {
+            if (d.key === 'BASE_HZ') biasNorm = (en - 0.5) * 0.24 + Math.sin(tSec * 0.43) * 0.08;
+            else if (d.key === 'BEAT_HZ') biasNorm = (te - 0.35) * 0.34 + Math.cos(tSec * 0.67 + 0.7) * 0.10;
+            else if (d.key === 'DRIFT_RT') biasNorm = (dr - 0.25) * 0.32 + Math.sin(tSec * 0.31 + 1.4) * 0.09;
+            else if (d.key === 'HARM_AMT') biasNorm = (no - 0.30) * 0.34 + (te - 0.35) * 0.14;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.24 + (wa - 0.5) * 0.14;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.22 + Math.cos(tSec * 0.53) * 0.08;
+          }
+          else if (engName === 'mechanica') {
+            if (d.key === 'TICK_BPM') biasNorm = (en - 0.5) * 0.30 + (te - 0.35) * 0.16;
+            else if (d.key === 'BOUNCE') biasNorm = (te - 0.35) * 0.34 + Math.sin(tSec * 0.71) * 0.09;
+            else if (d.key === 'GEAR_HZ') biasNorm = (no - 0.30) * 0.26 + Math.cos(tSec * 0.49) * 0.08;
+            else if (d.key === 'STEAM') biasNorm = (dr - 0.25) * 0.26 + (wa - 0.5) * 0.12;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'pulsar') {
+            if (d.key === 'SPIN_RT') biasNorm = (en - 0.5) * 0.32 + (te - 0.35) * 0.14;
+            else if (d.key === 'SUB_HZ') biasNorm = (wa - 0.5) * 0.18 + Math.sin(tSec * 0.37) * 0.07;
+            else if (d.key === 'SWEEP_AMT') biasNorm = (te - 0.35) * 0.34 + Math.cos(tSec * 0.59) * 0.09;
+            else if (d.key === 'BEAM_TONE') biasNorm = (no - 0.30) * 0.30 + Math.sin(tSec * 0.73) * 0.08;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.20;
+          }
+          else if (engName === 'quantum_radio') {
+            if (d.key === 'TUNING') biasNorm = (no - 0.30) * 0.32 + Math.sin(tSec * 0.41) * 0.08;
+            else if (d.key === 'FADING') biasNorm = (dr - 0.25) * 0.30 + Math.cos(tSec * 0.57) * 0.09;
+            else if (d.key === 'CW_RTTY') biasNorm = (te - 0.35) * 0.32;
+            else if (d.key === 'SSB_VOX') biasNorm = (no - 0.30) * 0.28;
+            else if (d.key === 'STATIC') biasNorm = (te - 0.35) * 0.28 + (dr - 0.25) * 0.14;
+            else if (d.key === 'NUM_STN') biasNorm = (no - 0.30) * 0.26;
+            else if (d.key === 'BAND_BW') biasNorm = (en - 0.5) * 0.22 + (te - 0.35) * 0.14;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.20;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.18;
+          }
+          else if (engName === 'resonator') {
+            if (d.key === 'PITCH_HZ') biasNorm = (en - 0.5) * 0.22 + Math.sin(tSec * 0.39) * 0.07;
+            else if (d.key === 'BRIGHT') biasNorm = (en - 0.5) * 0.30 + (no - 0.30) * 0.14;
+            else if (d.key === 'RING_SEC') biasNorm = (wa - 0.5) * 0.24 + Math.cos(tSec * 0.47) * 0.08;
+            else if (d.key === 'DETUNE') biasNorm = (no - 0.30) * 0.30 + (te - 0.35) * 0.14;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.24;
+            else if (d.key === 'STEREO_W') biasNorm = (dr - 0.25) * 0.22;
+          }
+          else if (engName === 'schumann') {
+            if (d.key === 'SCHUMANN') biasNorm = (en - 0.5) * 0.26 + Math.sin(tSec * 0.33) * 0.07;
+            else if (d.key === 'SOLAR_KP') biasNorm = (te - 0.35) * 0.32 + Math.cos(tSec * 0.51) * 0.09;
+            else if (d.key === 'PROX_RF') biasNorm = (no - 0.30) * 0.30 + Math.sin(tSec * 0.63) * 0.08;
+            else if (d.key === 'DRIFT') biasNorm = (dr - 0.25) * 0.28;
+            else if (d.key === 'STEREO') biasNorm = (dr - 0.25) * 0.20;
+            else if (d.key === 'SPACE') biasNorm = (no - 0.30) * 0.22;
+          }
+          else continue;
+
+          const rawTarget = baseV + biasNorm * span;
+          const satFloor = minV + span * 0.08;
+          const satCeil = (d.key === 'LEVEL') ? (minV + span * 0.88) : (minV + span * 0.92);
+          const clampedTarget = Math.min(satCeil, Math.max(satFloor, rawTarget));
+          const snapped = Math.round((clampedTarget - minV) / stepV) * stepV + minV;
+          const finalVal = Math.min(maxV, Math.max(minV, Number(snapped.toFixed(4))));
+
+          if (Math.abs(Number(slider.value) - finalVal) >= stepV * 0.5) {
+            slider.value = String(finalVal);
+            const valEl = document.getElementById(`pval_${nid}_${d.key}`);
+            if (valEl) {
+              valEl.textContent = d.unit ? `${finalVal} ${d.unit}` : String(finalVal);
+            }
+            if (typeof setNodeEngineParam === 'function') {
+              setNodeEngineParam(nid, engName, d.key, finalVal);
+            }
+          }
+        }
+      }
+    }
+    applyBrainSliderModulation(st);
+    const goal = br.goal_profile || st.goal_profile || '-';
+    const mode = br.mode || st.mode || '-';
+    const fmt = (v) => {
+      const n = Number(v);
+      return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n.toFixed(3) : '-';
+    };
+    const pVals = (br && br.param_values) || {};
+    const teInp = document.getElementById('targetEnergy');
+    if (teInp && document.activeElement !== teInp && Number.isFinite(Number(pVals.target_energy))) {
+      teInp.value = Number(pVals.target_energy).toFixed(3);
+    }
+    const bpmInp = document.getElementById('bpm');
+    if (bpmInp && document.activeElement !== bpmInp && Number.isFinite(Number(pVals.bpm))) {
+      const nextBpm = Math.round(Number(pVals.bpm));
+      if (nextBpm >= 20 && nextBpm <= 300) bpmInp.value = String(nextBpm);
+    }
     const elM = document.getElementById('sb-metrics');
     if (elM) {
+      const kicked = elM.dataset.kickFlash && (Date.now() - Number(elM.dataset.kickFlash)) < 2500;
+      const kickTag = kicked ? ' | IMPULS AKTIV' : '';
       elM.textContent =
-        `goal: ${goal} | mode: ${mode}
+        `goal: ${goal} | mode: ${mode}${kickTag}
 ` +
         `novelty: ${fmt(st.novelty)} | stability: ${fmt(st.stability)}
 ` +
@@ -3311,7 +4749,427 @@ async function sbSetMode(mode) {
   sbRefresh();
 }
 sbRefresh();
-setInterval(sbRefresh, 1500);
+setInterval(sbRefresh, 3500);
+</script>
+
+
+<!-- SYNAPS_CENTRAL_HUB_START -->
+<div id="synaps-central-hub" style="position:fixed;left:14px;bottom:14px;z-index:9998;width:430px;max-width:calc(100vw - 410px);max-height:82vh;overflow:auto;background:#10151c;color:#e6edf3;border:1px solid #2d3748;border-radius:8px;padding:10px 12px;font-family:monospace;font-size:11px;box-shadow:0 8px 24px rgba(0,0,0,0.45);">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+    <strong style="color:#93c5fd;font-size:12px;">synapsNEURO Zentral-Hub</strong>
+    <div style="display:flex;gap:4px;">
+      <button type="button" onclick="hubSwitchTab('engines')" id="hub-tab-engines" style="padding:2px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">Engines</button>
+      <button type="button" onclick="hubSwitchTab('cables')" id="hub-tab-cables" style="padding:2px 7px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">Kabel</button>
+      <button type="button" onclick="hubSwitchTab('params')" id="hub-tab-params" style="padding:2px 7px;background:#18202c;color:#cbd5e1;border:1px solid #334155;border-radius:4px;cursor:pointer;">Parameter</button>
+      <button type="button" onclick="hubToggleCollapse()" id="hub-collapse-btn" style="padding:2px 6px;background:#18202c;color:#94a3b8;border:1px solid #334155;border-radius:4px;cursor:pointer;">–</button>
+    </div>
+  </div>
+  <div id="synaps-hub-body">
+    <div id="hub-pane-engines">
+      <div id="hub-engines-summary" style="margin-bottom:6px;color:#94a3b8;">Lade Engines...</div>
+      <div style="display:flex;gap:4px;margin-bottom:5px;">
+        <select id="hub-group-filter" onchange="hubOnGroupFilterChange()" style="flex:1;padding:3px 5px;background:#0b0f14;color:#93c5fd;border:1px solid #334155;border-radius:4px;">
+          <option value="all">Alle Gruppen (1–6)</option>
+          <option value="1">1. Wasser, Wetter &amp; Atmosphäre</option>
+          <option value="2">2. Geologie, Bio &amp; Lebensräume</option>
+          <option value="3">3. Resonatoren, Körper &amp; Materialität</option>
+          <option value="4">4. Chaos, Fraktale &amp; Mathematik</option>
+          <option value="5">5. Funk, Kosmos &amp; Feldphänomene</option>
+          <option value="6">6. Synth, Tape &amp; Glitch</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:4px;margin-bottom:6px;">
+        <select id="hub-batch-engine" style="flex:1;padding:3px 5px;background:#0b0f14;color:#e2e8f0;border:1px solid #334155;border-radius:4px;"></select>
+        <button type="button" onclick="hubApplyEspEngine()" style="padding:3px 8px;background:#1e3a5f;color:#e0f2fe;border:1px solid #3b82f6;border-radius:4px;cursor:pointer;">Alle ESP</button>
+      </div>
+      <div id="hub-nodes-engines" style="max-height:170px;overflow-y:auto;"></div>
+    </div>
+    <div id="hub-pane-cables" style="display:none;">
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">
+        <button type="button" onclick="setAllCablesEnabled(true)" style="padding:2px 7px;background:#14532d;color:#dcfce7;border:1px solid #22c55e;border-radius:4px;cursor:pointer;">Alle An</button>
+        <button type="button" onclick="setAllCablesEnabled(false)" style="padding:2px 7px;background:#451a1a;color:#fee2e2;border:1px solid #ef4444;border-radius:4px;cursor:pointer;">Alle Aus</button>
+        <button type="button" onclick="hubQuickAutoPatch()" style="padding:2px 7px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">Neu-Patchen</button>
+      </div>
+      <div id="hub-cables-list" style="max-height:185px;overflow-y:auto;"></div>
+    </div>
+    <div id="hub-pane-params" style="display:none;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+        <label>BPM <input id="hub-p-bpm" type="number" step="1" style="width:100%;padding:2px 4px;background:#0b0f14;color:#e2e8f0;border:1px solid #334155;border-radius:4px;"></label>
+        <label>Time Scale <input id="hub-p-ts" type="number" step="0.1" style="width:100%;padding:2px 4px;background:#0b0f14;color:#e2e8f0;border:1px solid #334155;border-radius:4px;"></label>
+        <label>Target Energy <input id="hub-p-te" type="number" step="0.01" min="0.02" max="0.95" style="width:100%;padding:2px 4px;background:#0b0f14;color:#e2e8f0;border:1px solid #334155;border-radius:4px;"></label>
+        <label>Weight Decay <input id="hub-p-wd" type="number" step="0.0005" min="0" max="0.1" style="width:100%;padding:2px 4px;background:#0b0f14;color:#e2e8f0;border:1px solid #334155;border-radius:4px;"></label>
+      </div>
+      <div style="display:flex;gap:4px;">
+        <button type="button" onclick="hubSaveParams()" style="padding:3px 9px;background:#1e3a5f;color:#e0f2fe;border:1px solid #3b82f6;border-radius:4px;cursor:pointer;">Übernehmen</button>
+        <button type="button" onclick="fetch('/api/kick',{method:'POST'})" style="padding:3px 9px;background:#1e293b;color:#f8fafc;border:1px solid #475569;border-radius:4px;cursor:pointer;">Kick</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+  let hubCatalog = [];
+  let hubParamsDirty = false;
+  window.hubSwitchTab = function(tab) {
+    ['engines', 'cables', 'params'].forEach(t => {
+      const pane = document.getElementById('hub-pane-' + t);
+      const btn = document.getElementById('hub-tab-' + t);
+      if (pane) pane.style.display = (t === tab) ? '' : 'none';
+      if (btn) btn.style.borderColor = (t === tab) ? '#60a5fa' : '#334155';
+    });
+  };
+  window.hubToggleCollapse = function() {
+    const body = document.getElementById('synaps-hub-body');
+    const btn = document.getElementById('hub-collapse-btn');
+    if (!body || !btn) return;
+    const hidden = body.style.display === 'none';
+    body.style.display = hidden ? '' : 'none';
+    btn.textContent = hidden ? '–' : '+';
+  };
+  window.hubSetNodeEngine = async function(nid, engine) {
+    await fetch(`/api/nodes/${encodeURIComponent(nid)}/engine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engine })
+    });
+    if (typeof refresh === 'function') await refresh();
+    hubRender();
+  };
+  window.hubApplyEspEngine = async function() {
+    const sel = document.getElementById('hub-batch-engine');
+    if (sel && sel.value && typeof setEspNodesEngine === 'function') {
+      await setEspNodesEngine(sel.value);
+      hubRender();
+    }
+  };
+  window.hubToggleCable = async function(idx) {
+    await fetch(`/api/cables/${idx}/toggle`, { method: 'POST' });
+    if (typeof refresh === 'function') await refresh();
+    hubRender();
+  };
+  window.hubQuickAutoPatch = async function() {
+    await fetch('/api/cables/auto-patch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'ring_plus_cross', density: 1.0, replace_existing: true })
+    });
+    if (typeof refresh === 'function') await refresh();
+    hubRender();
+  };
+  window.hubSaveParams = async function() {
+    const bpm = parseFloat(document.getElementById('hub-p-bpm').value);
+    const time_scale = parseFloat(document.getElementById('hub-p-ts').value);
+    const target_energy = parseFloat(document.getElementById('hub-p-te').value);
+    const weight_decay = parseFloat(document.getElementById('hub-p-wd').value);
+    await fetch('/api/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bpm: Number.isFinite(bpm) ? bpm : null,
+        time_scale: Number.isFinite(time_scale) ? time_scale : null,
+        target_energy: Number.isFinite(target_energy) ? target_energy : null,
+        weight_decay: Number.isFinite(weight_decay) ? weight_decay : null
+      })
+    });
+    hubParamsDirty = false;
+    if (typeof refresh === 'function') await refresh();
+  };
+
+  ['hub-p-bpm', 'hub-p-ts', 'hub-p-te', 'hub-p-wd'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', () => { hubParamsDirty = true; });
+  });
+
+  async function loadCatalog() {
+    try {
+      const r = await fetch('/api/engines', { cache: 'no-store' });
+      hubCatalog = await r.json();
+      const sel = document.getElementById('hub-batch-engine');
+      if (sel && Array.isArray(hubCatalog)) {
+        const cur = sel.value;
+        sel.innerHTML = hubCatalog.map(e => `<option value="${e.id}">${e.label || e.id}</option>`).join('');
+        if (cur) sel.value = cur;
+      }
+    } catch (_) {}
+  }
+
+  function hubRender() {
+    const st = window.latestStatus;
+    if (!st) return;
+    const nodes = st.nodes || {};
+    const nodeEntries = Object.entries(nodes);
+    const usedEngines = [...new Set(nodeEntries.map(([, n]) => n.engine).filter(Boolean))];
+    const sumEl = document.getElementById('hub-engines-summary');
+    if (sumEl) {
+      sumEl.textContent = `Katalog: ${hubCatalog.length} JS-Engines | Aktiv: ${usedEngines.length} (${usedEngines.slice(0, 4).join(', ')}${usedEngines.length > 4 ? '…' : ''})`;
+    }
+    const nodesEl = document.getElementById('hub-nodes-engines');
+    if (nodesEl) {
+      const optsHtml = (hubCatalog.length ? hubCatalog.map(e => e.id) : usedEngines)
+        .map(id => `<option value="${id}">${id}</option>`).join('');
+      nodesEl.innerHTML = nodeEntries.map(([nid, n]) =>
+        `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+          <span>${nid}</span>
+          <select onchange="hubSetNodeEngine('${nid}', this.value)" style="padding:1px 4px;background:#0b0f14;color:#e2e8f0;border:1px solid #334155;border-radius:3px;">
+            ${optsHtml.replace(`value="${n.engine}"`, `value="${n.engine}" selected`)}
+          </select>
+        </div>`
+      ).join('');
+    }
+
+    const cablesEl = document.getElementById('hub-cables-list');
+    if (cablesEl) {
+      const cables = st.cables || [];
+      cablesEl.innerHTML = cables.length ? cables.map((c, idx) =>
+        `<div style="display:flex;justify-content:space-between;align-items:center;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+          <span>#${idx} ${c.src_node}:${c.src_port} → ${c.dst_node}:${c.dst_port} (g=${c.gain})</span>
+          <button type="button" onclick="hubToggleCable(${idx})" style="padding:1px 6px;background:${c.enabled ? '#14532d' : '#334155'};color:#f8fafc;border:none;border-radius:3px;cursor:pointer;">${c.enabled ? 'ON' : 'OFF'}</button>
+        </div>`
+      ).join('') : '<div style="color:#94a3b8;">Keine Kabel</div>';
+    }
+
+    if (!hubParamsDirty) {
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
+      setVal('hub-p-bpm', st.bpm);
+      setVal('hub-p-ts', st.time_scale);
+      setVal('hub-p-te', st.target_energy);
+      setVal('hub-p-wd', st.weight_decay);
+    }
+  }
+
+  loadCatalog();
+  setInterval(hubRender, 2500);
+})();
+</script>
+<!-- SYNAPS_CENTRAL_HUB_END -->
+
+
+<script>
+(function() {
+  const origRefresh = window.refresh;
+  if (typeof origRefresh === 'function') {
+    window.refresh = async function(...args) {
+      const res = await origRefresh.apply(this, args);
+      const srvParams = window.latestStatus && window.latestStatus.node_engine_params;
+      if (srvParams && typeof srvParams === 'object') {
+        for (const [nid, engMap] of Object.entries(srvParams)) {
+          if (!engMap || typeof engMap !== 'object') continue;
+          if (!nodeParamStore[nid]) nodeParamStore[nid] = {};
+          for (const [eng, pmap] of Object.entries(engMap)) {
+            if (!pmap || typeof pmap !== 'object') continue;
+            nodeParamStore[nid][eng] = Object.assign({}, pmap, nodeParamStore[nid][eng] || {});
+          }
+        }
+      }
+      return res;
+    };
+  }
+})();
+</script>
+
+
+<script>
+(function() {
+  const ENGINE_GROUP_MAP = {
+    stochastik_regen: 1, hydro_akustik: 1, air: 1, glacier: 1, aether: 1, diffus_kammer: 1,
+    water: 1, water_regen: 1, water_bach: 1, water_meer: 1, water_tropfen: 1, water_wasserfall: 1,
+    subterranea: 2, tectonic: 2, magma: 2, mycelium: 2, botanica: 2, biolumineszenz: 2,
+    biorhythm: 2, bird: 2, jungle: 2,
+    resonator: 3, tibetan_bowls: 3, kryo_glas: 3, membran_feld: 3,
+    cymatics: 3, ferrofluid: 3, mechanica: 3,
+    lorenz_rauschen: 4, chaos_lab: 4, mandel_orbit: 4, cantor_gitter: 4, koch_kante: 4,
+    zeta: 4, phasor_field: 4, chrono_drift: 4,
+    quantum_radio: 5, schumann: 5, solaris: 5, pulsar: 5, spacedrone: 5,
+    spektral_streuung: 5, elektro_statik: 5, atomic: 5,
+    electronic: 6, techno_drum: 6, magnetband: 6, glitch: 6, kaskaden_impuls: 6
+  };
+  const ENGINE_GROUP_LABELS = {
+    1: 'G1·Wasser/Wetter',
+    2: 'G2·Bio/Geo',
+    3: 'G3·Resonator',
+    4: 'G4·Chaos/Math',
+    5: 'G5·Funk/Kosmos',
+    6: 'G6·Synth/Glitch'
+  };
+  window.ENGINE_GROUPS = ENGINE_GROUP_MAP;
+  window.getEngineGroupBadge = function(slug) {
+    const g = ENGINE_GROUP_MAP[slug];
+    return g ? ENGINE_GROUP_LABELS[g] : 'G·Sonst';
+  };
+
+  function applyGroupFilterToSelect() {
+    const selFilter = document.getElementById('hub-group-filter');
+    const selBatch = document.getElementById('hub-batch-engine');
+    if (!selFilter || !selBatch) return;
+    const grp = selFilter.value;
+    for (const opt of Array.from(selBatch.options)) {
+      const slug = opt.value;
+      const g = ENGINE_GROUP_MAP[slug];
+      opt.hidden = (grp !== 'all' && String(g) !== String(grp));
+    }
+    if (selBatch.selectedOptions.length && selBatch.selectedOptions[0].hidden) {
+      const firstVis = Array.from(selBatch.options).find(o => !o.hidden);
+      if (firstVis) selBatch.value = firstVis.value;
+    }
+    const nodesBox = document.getElementById('hub-nodes-engines');
+    if (nodesBox) {
+      for (const row of Array.from(nodesBox.children)) {
+        const eng = row.getAttribute('data-engine') || '';
+        const g = ENGINE_GROUP_MAP[eng];
+        row.style.display = (grp === 'all' || String(g) === String(grp)) ? '' : 'none';
+      }
+    }
+  }
+
+  window.hubOnGroupFilterChange = applyGroupFilterToSelect;
+
+  const origRenderHub = window.renderCentralHub;
+  if (typeof origRenderHub === 'function') {
+    window.renderCentralHub = function(...args) {
+      const out = origRenderHub.apply(this, args);
+      applyGroupFilterToSelect();
+      return out;
+    };
+  }
+  setInterval(applyGroupFilterToSelect, 3500);
+})();
+</script>
+
+
+<script>
+(function() {
+  const GROUP_TITLES = {
+    1: '1 · Wasser, Wetter & Atmosphäre',
+    2: '2 · Geologie, Bio & Lebensräume',
+    3: '3 · Resonatoren, Körper & Materialität',
+    4: '4 · Chaos, Fraktale & Mathematik',
+    5: '5 · Funk, Kosmos & Feldphänomene',
+    6: '6 · Synth, Tape & Glitch',
+    99: 'Sonstige'
+  };
+  const GROUP_SHORT = {
+    1: 'G1·Wasser',
+    2: 'G2·Bio/Geo',
+    3: 'G3·Resonator',
+    4: 'G4·Chaos',
+    5: 'G5·Funk/Kosmos',
+    6: 'G6·Synth/Glitch',
+    99: 'Sonst'
+  };
+  const ENGINE_GROUP_MAP = {
+    stochastik_regen: 1, hydro_akustik: 1, air: 1, glacier: 1, aether: 1, diffus_kammer: 1,
+    water: 1, water_regen: 1, water_bach: 1, water_meer: 1, water_tropfen: 1, water_wasserfall: 1,
+    subterranea: 2, tectonic: 2, magma: 2, mycelium: 2, botanica: 2, biolumineszenz: 2,
+    biorhythm: 2, bird: 2, jungle: 2,
+    resonator: 3, tibetan_bowls: 3, kryo_glas: 3, membran_feld: 3,
+    cymatics: 3, ferrofluid: 3, mechanica: 3,
+    lorenz_rauschen: 4, chaos_lab: 4, mandel_orbit: 4, cantor_gitter: 4, koch_kante: 4,
+    zeta: 4, phasor_field: 4, chrono_drift: 4,
+    quantum_radio: 5, schumann: 5, solaris: 5, pulsar: 5, spacedrone: 5,
+    spektral_streuung: 5, elektro_statik: 5, atomic: 5,
+    electronic: 6, techno_drum: 6, magnetband: 6, glitch: 6, kaskaden_impuls: 6
+  };
+
+  function getGroupId(id) {
+    return ENGINE_GROUP_MAP[String(id || '').toLowerCase()] || 99;
+  }
+
+  function formatLabel(item) {
+    const id = String(item.id || item.engine || item || '');
+    let rawLabel = String(item.label || item.name || id);
+    if (/tibetian/i.test(rawLabel) || /tibetian/i.test(id)) {
+      rawLabel = rawLabel.replace(/tibetian/gi, 'Tibetan');
+    }
+    const gid = getGroupId(id);
+    const shortTag = GROUP_SHORT[gid] || 'Sonst';
+    return `[${shortTag}] ${rawLabel}`;
+  }
+
+  function populateGroupedSelect(sel, engines, groupFilter = 'all', keepValue = null) {
+    if (!sel || !Array.isArray(engines) || !engines.length) return;
+    const prev = keepValue !== null ? keepValue : sel.value;
+    const buckets = new Map();
+    for (const gid of [1, 2, 3, 4, 5, 6, 99]) {
+      if (groupFilter !== 'all' && String(gid) !== String(groupFilter)) continue;
+      buckets.set(gid, []);
+    }
+
+    const seen = new Set();
+    for (const eng of engines) {
+      const id = String(eng.id || eng.engine || eng || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const gid = getGroupId(id);
+      if (!buckets.has(gid)) continue;
+      buckets.get(gid).push({ id, label: formatLabel(eng) });
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const [gid, items] of buckets.entries()) {
+      if (!items.length) continue;
+      items.sort((a, b) => a.label.localeCompare(b.label, 'de'));
+      const og = document.createElement('optgroup');
+      og.label = GROUP_TITLES[gid] || 'Sonstige';
+      for (const it of items) {
+        const opt = document.createElement('option');
+        opt.value = it.id;
+        opt.textContent = it.label;
+        og.appendChild(opt);
+      }
+      frag.appendChild(og);
+    }
+
+    sel.innerHTML = '';
+    sel.appendChild(frag);
+    if (prev && Array.from(sel.options).some(o => o.value === prev)) {
+      sel.value = prev;
+    }
+  }
+
+  function refreshEngineMenus() {
+    const list = window.availableEngines;
+    if (!Array.isArray(list) || !list.length) return;
+    const grpSel = document.getElementById('hub-group-filter');
+    const activeGroup = grpSel ? grpSel.value : 'all';
+
+    const batchSel = document.getElementById('hub-batch-engine');
+    if (batchSel) {
+      populateGroupedSelect(batchSel, list, activeGroup);
+    }
+
+    const fixedSel = document.getElementById('bioFixedEngine');
+    if (fixedSel) {
+      populateGroupedSelect(fixedSel, list, 'all');
+    }
+
+    document.querySelectorAll('select').forEach((sel) => {
+      if (sel.id === 'hub-batch-engine' || sel.id === 'bioFixedEngine' || sel.id === 'hub-group-filter' || sel.id === 'bioMutMode') return;
+      const opts = Array.from(sel.options).map(o => o.value);
+      const looksLikeEngineSel = opts.some(v => Object.prototype.hasOwnProperty.call(ENGINE_GROUP_MAP, String(v).toLowerCase()));
+      if (looksLikeEngineSel) {
+        populateGroupedSelect(sel, list, 'all', sel.value);
+      }
+    });
+
+    const nodesBox = document.getElementById('hub-nodes-engines');
+    if (nodesBox) {
+      for (const row of Array.from(nodesBox.children)) {
+        const eng = row.getAttribute('data-engine') || '';
+        const gid = getGroupId(eng);
+        row.style.display = (activeGroup === 'all' || String(gid) === String(activeGroup)) ? '' : 'none';
+      }
+    }
+  }
+
+  window.hubOnGroupFilterChange = refreshEngineMenus;
+  window.ENGINE_GROUPS = ENGINE_GROUP_MAP;
+  window.getEngineGroupBadge = function(slug) {
+    return GROUP_SHORT[getGroupId(slug)] || 'Sonst';
+  };
+
+  setInterval(refreshEngineMenus, 3000);
+  document.addEventListener('DOMContentLoaded', () => setTimeout(refreshEngineMenus, 300));
+})();
 </script>
 
 </body>

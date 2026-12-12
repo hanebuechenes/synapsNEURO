@@ -7,7 +7,7 @@ const VOICES = 6;
 const MODES = 3;
 const GLASS_RATIOS = [1.0, 1.842, 2.756];
 const SIZE_BANK = [0.42, 0.67, 0.85, 1.0, 1.33, 1.68];
-const PARAM_KEYS = ['baseHz', 'stressRt', 'shardAmt', 'ringDec', 'space', 'stereoW', 'level'];
+const PARAM_KEYS = ['baseHz', 'stressRt', 'shardAmt', 'ringDec', 'crackAmt', 'lpCutoff', 'echoFb', 'space', 'stereoW', 'level'];
 
 function clamp(v, lo, hi) {
   if (!Number.isFinite(v)) return lo;
@@ -76,10 +76,51 @@ function normParam(params, keys, fallbackNorm) {
   return clamp(s, 0, 1);
 }
 
+function resolveParam(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) if (k in params && params[k] != null && params[k] !== '') return params[k];
+  const low = Object.fromEntries(Object.entries(params).map(([k, v]) => [k.toLowerCase(), v]));
+  for (const k of keys) { const lk = k.toLowerCase(); if (lk in low && low[lk] != null && low[lk] !== '') return low[lk]; }
+  return undefined;
+}
+function extractBrainInfluence(payload, params) {
+  const raw = (payload && (payload.brain || payload.brainState)) || (params && (params.brain || params._brain)) ||
+    (payload && payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) || null;
+  const e = resolveParam(params, ['BRAIN_ENERGY', 'brain_energy', 'coherence']);
+  const t = resolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = resolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
+  const b = raw && typeof raw === 'object' ? raw : {};
+  return {
+    active: Boolean(raw || e !== undefined || t !== undefined || n !== undefined),
+    energy: clamp(Number(b.energy ?? b.coherence ?? e ?? 0.5), 0, 1),
+    tension: clamp(Number(b.tension ?? b.stagnation ?? b.flux_trend ?? t ?? 0.5), 0, 1),
+    novelty: clamp(Number(b.novelty ?? b.reward ?? n ?? 0.5), 0, 1),
+  };
+}
+function extractCvinSignal(payload, params) {
+  const rcv = (payload && (payload.cvin ?? payload.cvIn)) ?? resolveParam(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) val = clamp(Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv, -1.5, 1.5);
+  else if (typeof rcv === 'string' && rcv.trim()) { const x = Number(rcv); if (Number.isFinite(x)) val = clamp(Math.abs(x) > 1.5 ? x / 5.0 : x, -1.5, 1.5); }
+  else if (rcv && typeof rcv === 'object') val = clamp(Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0, -1.5, 1.5);
+  const rg = (payload && (payload.cvinGate ?? payload.cvInGate)) ?? resolveParam(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+  const gate = typeof rg === 'boolean' ? rg : typeof rg === 'number' ? rg > 0.5 :
+    typeof rg === 'string' ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase()) : Math.abs(val) > 0.72;
+  return { value: val, mag: clamp(Math.abs(val), 0, 1.5), gate };
+}
+
 export function createEngine({ audioCtx, out }) {
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1.0 / sr;
   const shapeCv = createCvShaper({ slewSec: 0.03, depth: 0.30, maxLfoHz: 1.5 });
+
+  let lastCvinGate = false;
+  let lastGateHigh = false;
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
 
   const smoother = createParamSmoother(
     {
@@ -87,14 +128,17 @@ export function createEngine({ audioCtx, out }) {
       stressRt: 0.56,
       shardAmt: 0.62,
       ringDec: 0.68,
+      crackAmt: 0.48,
+      lpCutoff: 2800,
+      echoFb: 0.44,
       space: 0.74,
       stereoW: 0.88,
-      level: 0.72,
+      level: 0.74,
     },
     0.012
   );
 
-  const bufSize = 1024;
+  const bufSize = 2048;
   const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
 
   const echoLen = Math.max(24576, Math.floor(sr * 1.65));
@@ -158,6 +202,9 @@ export function createEngine({ audioCtx, out }) {
     const stressNorm = clamp(smoother.get('stressRt'), 0.0, 1.0);
     const shardNorm = clamp(smoother.get('shardAmt'), 0.0, 1.0);
     const ringNorm = clamp(smoother.get('ringDec'), 0.0, 1.0);
+    const crackAmt = clamp(smoother.get('crackAmt'), 0.0, 1.0);
+    const lpCutoffHz = clamp(smoother.get('lpCutoff'), 500.0, 5200.0);
+    const echoFbNorm = clamp(smoother.get('echoFb'), 0.0, 1.0);
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
@@ -191,18 +238,18 @@ export function createEngine({ audioCtx, out }) {
       }
     }
 
-    const cutHz = clamp(1400.0 + 2600.0 * (0.5 + 0.5 * slowB) * (0.3 + 0.7 * shardNorm), 500.0, 5200.0);
-    const lpAlpha = clamp(TWO_PI * cutHz * invSr, 0.02, 0.82);
+    const cutHz = clamp(lpCutoffHz * (0.65 + 0.55 * (0.5 + 0.5 * slowB) * (0.35 + 0.65 * shardNorm)), 350.0, 6200.0);
+    const lpAlpha = clamp(TWO_PI * cutHz * invSr, 0.02, 0.84);
 
     const tapL = Math.floor(clamp(sr * (0.13 + 0.22 * spaceNorm + 0.03 * slowA), 64, echoLen - 32));
     const tapR = Math.floor(clamp(sr * (0.21 + 0.28 * spaceNorm - 0.03 * slowB), 64, echoLen - 32));
-    const fb = clamp(0.24 + 0.36 * spaceNorm, 0.0, 0.60);
+    const fb = clamp(0.14 + 0.22 * spaceNorm + 0.30 * echoFbNorm, 0.0, 0.64);
     const wet = clamp(0.22 + 0.40 * spaceNorm, 0.0, 0.60);
     const dry = 1.0 - 0.28 * wet;
     const spread = 0.25 + 0.45 * stereoNorm;
-    const outGain = Math.pow(levelNorm, 0.72) * 0.75;
+    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
 
-    const popProb = 0.0002 + 0.0028 * shardNorm * (0.3 + 0.7 * stress);
+    const popProb = (0.00015 + 0.0032 * shardNorm * (0.3 + 0.85 * crackAmt)) * (0.3 + 0.7 * stress);
     const perSampleDec = new Float32Array(VOICES);
     for (let v = 0; v < VOICES; v++) {
       perSampleDec[v] = Math.pow(vDec[v], 1.0 / Math.max(1, frames));
@@ -243,7 +290,7 @@ export function createEngine({ audioCtx, out }) {
       }
 
       if (rand01() < popProb) {
-        const crack = randSigned() * (0.10 + 0.18 * shardNorm) * randRange(0.7, 1.2);
+        const crack = randSigned() * (0.06 + 0.24 * crackAmt) * randRange(0.7, 1.2);
         const cPan = rand01();
         sigL += crack * (1.0 - cPan);
         sigR += crack * cPan;
@@ -268,36 +315,94 @@ export function createEngine({ audioCtx, out }) {
       lpL += lpAlpha * (sL * dry + dL * wet - lpL);
       lpR += lpAlpha * (sR * dry + dR * wet - lpR);
 
-      outL[i] = softClip(lpL * outGain, 0.75);
-      outR[i] = softClip(lpR * outGain, 0.75);
+      const sOutL = softClip(lpL * outGain, 0.90);
+      const sOutR = softClip(lpR * outGain, 0.90);
+      outL[i] = sOutL;
+      outR[i] = sOutR;
+
+      const monoS = 0.5 * (sOutL + sOutR);
+      rmsAcc += monoS * monoS;
+      const absS = Math.max(Math.abs(sOutL), Math.abs(sOutR));
+      if (absS > peakHold) peakHold = absS;
+    }
+
+    if (frames > 0) {
+      analysisRms = clamp(Math.sqrt(rmsAcc / frames), 0, 1);
+      analysisPeak = clamp(Math.max(peakHold, analysisPeak * 0.92), 0, 1);
+      rmsAcc = 0.0;
+      peakHold *= 0.85;
     }
   };
 
   proc.connect(out);
 
   return {
-    update({ now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
-      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt: clamp(modAmt * 0.25, 0, 0.3) });
+    update(payload = {}) {
+      const { now, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, gate = 0, modAmt = 0.5, params = {} } = payload;
+      const brain = extractBrainInfluence(payload, params);
+      const cvin = extractCvinSignal(payload, params);
+      if (cvin.gate && !lastCvinGate && typeof triggerFracture === 'function') {
+        triggerFracture(cvin.value >= 0);
+      }
+      lastCvinGate = cvin.gate;
+      const bEn = brain.active ? (brain.energy - 0.5) * 0.35 : 0;
+      const bTe = brain.active ? (brain.tension - 0.5) * 0.30 : 0;
+      const bNo = brain.active ? (brain.novelty - 0.5) * 0.30 : 0;
+      const effCv0 = clamp(cv0 + cvin.value * 0.35, -1.5, 1.5);
+      const effCv1 = clamp(cv1 + (brain.active ? (brain.energy - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effCv2 = clamp(cv2 + (brain.active ? (brain.tension - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effCv3 = clamp(cv3 + (brain.active ? (brain.novelty - 0.5) * 0.45 : 0), -1.5, 1.5);
+      const effMod = clamp((modAmt + cvin.mag * 0.15 + (brain.active ? brain.energy * 0.10 : 0)) * 0.25, 0, 0.35);
+      const shaped = shapeCv({ now, cv0: effCv0, cv1: effCv1, cv2: effCv2, cv3: effCv3, modAmt: effMod });
       smoother.setTargets({
         baseHz: clamp(
           numParam(params, ['BASE_HZ', 'base_hz', 'baseHz'], 120, 880, 310) *
-            Math.pow(2, clamp(cv0 * 0.18 * shaped.amt, -0.3, 0.3)),
+            Math.pow(2, clamp(effCv0 * 0.18 * shaped.amt + cvin.value * 0.10, -0.35, 0.35)),
           120,
           880
         ),
-        stressRt: clamp(normParam(params, ['STRESS_RT', 'stress_rt', 'stressRt'], 0.56) + 0.08 * (shaped.n1 - 0.5), 0, 1),
-        shardAmt: clamp(normParam(params, ['SHARD_AMT', 'shard_amt', 'shardAmt'], 0.62) + 0.08 * (shaped.n2 - 0.5), 0, 1),
-        ringDec: clamp(normParam(params, ['RING_DEC', 'ring_dec', 'ringDec'], 0.68) + 0.08 * (shaped.n3 - 0.5), 0, 1),
-        space: normParam(params, ['SPACE', 'space'], 0.74),
-        stereoW: normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.88),
-        level: normParam(params, ['LEVEL', 'level'], 0.72),
+        stressRt: clamp(normParam(params, ['STRESS_RT', 'stress_rt', 'stressRt'], 0.56) + 0.08 * (shaped.n1 - 0.5) + bTe * 0.25, 0, 1),
+        shardAmt: clamp(normParam(params, ['SHARD_AMT', 'shard_amt', 'shardAmt'], 0.62) + 0.08 * (shaped.n2 - 0.5) + bNo * 0.25 + cvin.mag * 0.10, 0, 1),
+        ringDec: clamp(normParam(params, ['RING_DEC', 'ring_dec', 'ringDec'], 0.68) + 0.08 * (shaped.n3 - 0.5) + bEn * 0.20, 0, 1),
+        crackAmt: clamp(normParam(params, ['CRACK_AMT', 'crack_amt', 'crackAmt'], 0.48) + cv2 * 0.10 + bTe * 0.12, 0, 1),
+        lpCutoff: clamp(numParam(params, ['LP_CUTOFF', 'lp_cutoff', 'lpCutoff'], 500, 5200, 2800) * (1.0 + bEn * 0.20), 500, 5200),
+        echoFb: clamp(normParam(params, ['ECHO_FB', 'echo_fb', 'echoFb'], 0.44) + bNo * 0.10, 0, 1),
+        space: clamp(normParam(params, ['SPACE', 'space'], 0.74) + bNo * 0.20, 0, 1),
+        stereoW: clamp(normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.88) + bNo * 0.15, 0, 1),
+        level: clamp(normParam(params, ['LEVEL', 'level'], 0.74) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1),
       });
-      if (Math.abs(cv1) > 0.82) {
+
+      const gateHigh = Number(gate) > 0.5 || Boolean(cvin.gate);
+      if (gateHigh && !lastGateHigh) {
+        triggerFracture(true);
+      }
+      lastGateHigh = gateHigh;
+
+      if (Math.abs(effCv1) > 0.82) {
         triggerFracture(rand01() < 0.5);
       }
     },
+    getTelemetry() {
+      let maxVEnv = 0.0;
+      for (let v = 0; v < VOICES; v++) {
+        if (voiceEnv[v] > maxVEnv) maxVEnv = voiceEnv[v];
+      }
+      return {
+        engine: 'kryo_glas',
+        stress: Number(clamp(stress, 0, 2).toFixed(4)),
+        maxVoiceEnv: Number(clamp(maxVEnv, 0, 1).toFixed(4)),
+        analysis: {
+          rms: Number(analysisRms.toFixed(4)),
+          peak: Number(analysisPeak.toFixed(4)),
+          stress: Number(clamp(stress, 0, 2).toFixed(4)),
+        },
+        cvOut: Number(clamp(Math.sin(voicePhase[0][0]) * 0.55 + maxVEnv * 0.45, -1, 1).toFixed(4)),
+        gateOut: maxVEnv > 0.5 ? 1 : 0,
+      };
+    },
     onAction(actionKey) {
-      if (actionKey === 'CRACK_TRG' || actionKey === 'CRACK') {
+      const k = String(actionKey || '').trim().toUpperCase();
+      if (!k || k === 'CRACK_TRG' || k === 'CRACK' || k === 'PULSE' || k === 'TRIG' || k === 'FILL' || k === 'SWELL' || k === 'SHIFT') {
         triggerFracture(true);
       }
     },

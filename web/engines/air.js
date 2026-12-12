@@ -1,8 +1,9 @@
-import { createCvShaper } from './cv_util.js';
+import { createCvShaper, createParamSmoother } from './cv_util.js';
 
 const TWO_PI = Math.PI * 2;
 
 function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
   return Math.max(lo, Math.min(hi, v));
 }
 
@@ -13,9 +14,101 @@ function wrapTwoPi(a) {
   return x;
 }
 
+function resolveParamValue(params, keys) {
+  if (!params) return undefined;
+  const list = Array.isArray(keys) ? keys : [keys];
+  for (const k of list) {
+    if (k && Object.prototype.hasOwnProperty.call(params, k) && params[k] !== undefined && params[k] !== null) {
+      return params[k];
+    }
+  }
+  return undefined;
+}
+
+function numParam(params, keys, min, max, fallback) {
+  const raw = resolveParamValue(params, keys);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return clamp(n, min, max);
+}
+
+function normParam(params, keys, fallbackNorm) {
+  const raw = resolveParamValue(params, keys);
+  if (raw === undefined) return fallbackNorm;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallbackNorm;
+  return clamp(n > 1 ? n / 100 : n, 0, 1);
+}
+
+function extractBrainInfluence(payload = {}, params = {}) {
+  const src =
+    payload.brain ||
+    payload.brainState ||
+    params.brain ||
+    params._brain ||
+    (payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) ||
+    (payload.statusData && (payload.statusData.brain || payload.statusData.brain_state)) ||
+    null;
+
+  if (!src || typeof src !== 'object') {
+    const rawEnergy = resolveParamValue(params, ['BRAIN_ENERGY', 'brain_energy', 'brainEnergy', 'coherence']);
+    const energy = rawEnergy !== undefined ? normParam({ v: rawEnergy }, 'v', 0.5) : 0.5;
+    return { active: false, energy, tension: 0.0, novelty: 0.0 };
+  }
+
+  const energy = clamp(Number(src.energy ?? src.activity ?? src.coherence ?? 0.5), 0, 1);
+  const tension = clamp(Number(src.tension ?? src.saturation ?? src.stress ?? 0.0), 0, 1);
+  const novelty = clamp(Number(src.novelty ?? src.stagnation ?? src.drift ?? 0.0), 0, 1);
+  return { active: true, energy, tension, novelty };
+}
+
+function extractCvinSignal(payload = {}, params = {}) {
+  const rawCvIn =
+    payload.cvin ??
+    payload.cvIn ??
+    resolveParamValue(params, ['CVIN', 'cvin', 'cv_in', 'cvIn']) ??
+    (payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+
+  let cvInVal = 0;
+  let cvInGate = false;
+
+  if (typeof rawCvIn === 'number' && Number.isFinite(rawCvIn)) {
+    cvInVal = rawCvIn;
+  } else if (rawCvIn && typeof rawCvIn === 'object') {
+    cvInVal = Number(rawCvIn.value ?? rawCvIn.val ?? rawCvIn.cv ?? 0) || 0;
+    cvInGate = Boolean(rawCvIn.gate ?? rawCvIn.trig ?? rawCvIn.trigger ?? false);
+  }
+
+  const extraGate = Boolean(
+    payload.cvinGate ??
+    payload.gate ??
+    resolveParamValue(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate'])
+  );
+
+  const mag = clamp(Math.abs(cvInVal) > 1 ? Math.abs(cvInVal) / 5 : Math.abs(cvInVal), 0, 1);
+  return { value: cvInVal, mag, gate: cvInGate || extraGate };
+}
+
 // Air Engine – kontinuierlicher Windteppich + organische Böen, weites Stereo-Echo & Pausen
 export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+
   const shapeCv = createCvShaper({ slewSec: 0.65, depth: 0.55, maxLfoHz: 0.8 });
+  const smoother = createParamSmoother(
+    {
+      windSpd: 0.45,
+      gustAmt: 0.50,
+      reso: 0.40,
+      toneHz: 495,
+      space: 0.55,
+      stereoW: 0.75,
+      level: 0.70,
+    },
+    0.14
+  );
+
   const noiseBuf = makeNoiseBuffer(audioCtx);
   const hasStereo = typeof audioCtx.createStereoPanner === 'function';
 
@@ -36,6 +129,8 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
 
   let gustPhase = 0.0;
   let gustEnv = 0.35;
+  let airDriftPhase = 0.25;
+  let lastCvinGate = false;
 
   // Kontinuierlicher Windteppich (breites, weiches Rauschen – kein Pfeifen)
   const bedSrcL = audioCtx.createBufferSource();
@@ -63,8 +158,8 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
 
   const bedGainL = audioCtx.createGain();
   const bedGainR = audioCtx.createGain();
-  bedGainL.gain.value = 0.16;
-  bedGainR.gain.value = 0.16;
+  bedGainL.gain.value = 0.48;
+  bedGainR.gain.value = 0.48;
 
   // Weites Stereo-Bus- & Echo-Netz
   const dryBusL = audioCtx.createGain();
@@ -115,8 +210,8 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
 
   const wetL = audioCtx.createGain();
   const wetR = audioCtx.createGain();
-  wetL.gain.value = 0.42;
-  wetR.gain.value = 0.44;
+  wetL.gain.value = 0.65;
+  wetR.gain.value = 0.68;
 
   const wetPanL = hasStereo ? audioCtx.createStereoPanner() : null;
   const wetPanR = hasStereo ? audioCtx.createStereoPanner() : null;
@@ -231,7 +326,6 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     };
   }
 
-  // Böen-Schicht: weich gefiltertes Rauschen mit moderatem Q (kein Pfeifen)
   function spawnGustBurst(toneHz, gustNorm, resoNorm, stereoSpread, levelNorm, boost = 1.0) {
     if (!acquireSlot()) return;
     const t = audioCtx.currentTime;
@@ -289,30 +383,84 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   let pauseTimer = 0.0;
 
   return {
-    update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
+    update(payload = {}) {
+      const {
+        now = audioCtx.currentTime,
+        f0 = 110,
+        cv0 = 0,
+        cv1 = 0,
+        cv2 = 0,
+        cv3 = 0,
+        modAmt = 0.5,
+        params = {},
+      } = payload;
+
       const dt = lastNow === null ? 0.05 : clamp(now - lastNow, 0.005, 0.25);
       lastNow = now;
 
-      const { c3, n0, n1, n2, n3, amt } = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
+      const brain = extractBrainInfluence(payload, params);
+      const cvin = extractCvinSignal(payload, params);
 
-      const windNorm = clamp((Number.isFinite(Number(params.WIND_SPD)) ? Number(params.WIND_SPD) / 100 : 0.45) + 0.3 * n0, 0, 1);
-      const gustNorm = clamp((Number.isFinite(Number(params.GUST_AMT)) ? Number(params.GUST_AMT) / 100 : 0.50) + 0.3 * n1, 0, 1);
-      const resoNorm = clamp((Number.isFinite(Number(params.RESO)) ? Number(params.RESO) / 100 : 0.40) + 0.25 * n2, 0, 1);
-      const toneHz = clamp((Number.isFinite(Number(params.TONE_HZ)) ? Number(params.TONE_HZ) : f0 * 4.5) * (0.85 + 0.35 * n2), 120, 2200);
-      const spaceNorm = clamp((Number.isFinite(Number(params.SPACE)) ? Number(params.SPACE) / 100 : 0.55) + 0.3 * n3, 0, 1);
-      const stereoNorm = clamp((Number.isFinite(Number(params.STEREO_W)) ? Number(params.STEREO_W) / 100 : 0.75) + 0.2 * Math.abs(c3), 0, 1);
-      const levelNorm = clamp(Number.isFinite(Number(params.LEVEL)) ? Number(params.LEVEL) / 100 : 0.70, 0, 1);
+      if (cvin.gate && !lastCvinGate) {
+        pauseTimer = 0;
+        gustEnv = Math.max(gustEnv, 0.95);
+        spawnGustBurst(
+          numParam(params, ['TONE_HZ', 'tone_hz', 'toneHz'], 120, 2200, f0 * 4.5),
+          normParam(params, ['GUST_AMT', 'gust_amt', 'gustAmt'], 0.50),
+          normParam(params, ['RESO', 'reso'], 0.40),
+          0.75,
+          normParam(params, ['LEVEL', 'level'], 0.70),
+          0.9 + cvin.mag * 0.5
+        );
+      }
+      lastCvinGate = cvin.gate;
+
+      const effCv0 = clamp(cv0 + cvin.value * 0.45, -1.5, 1.5);
+      const effCv1 = clamp(cv1 + (brain.active ? (brain.tension - 0.5) * 0.5 : 0), -1.5, 1.5);
+      const effCv2 = clamp(cv2 + (brain.active ? (brain.novelty - 0.5) * 0.5 : 0), -1.5, 1.5);
+      const effCv3 = clamp(cv3 + (brain.active ? (brain.energy - 0.5) * 0.5 : 0), -1.5, 1.5);
+
+      const { c3, n0, n1, n2, n3, amt } = shapeCv({
+        now,
+        cv0: effCv0,
+        cv1: effCv1,
+        cv2: effCv2,
+        cv3: effCv3,
+        modAmt: clamp(modAmt + cvin.mag * 0.25 + (brain.active ? brain.energy * 0.15 : 0), 0.1, 1.5),
+      });
+
+      smoother.setTargets({
+        windSpd: normParam(params, ['WIND_SPD', 'wind_spd', 'windSpd'], 0.45),
+        gustAmt: normParam(params, ['GUST_AMT', 'gust_amt', 'gustAmt'], 0.50),
+        reso: normParam(params, ['RESO', 'reso'], 0.40),
+        toneHz: numParam(params, ['TONE_HZ', 'tone_hz', 'toneHz'], 120, 2200, f0 * 4.5),
+        space: normParam(params, ['SPACE', 'space'], 0.55),
+        stereoW: normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.75),
+        level: normParam(params, ['LEVEL', 'level'], 0.70),
+      });
+
+      smoother.step(dt, 0.08);
+      const windNorm = clamp(smoother.get('windSpd') + 0.30 * n0 + cvin.mag * 0.20, 0, 1);
+      const gustNorm = clamp(smoother.get('gustAmt') + 0.30 * n1 + (brain.active ? brain.tension * 0.15 : 0), 0, 1);
+      const resoNorm = clamp(smoother.get('reso') + 0.25 * n2, 0, 1);
+      const toneHz = clamp(smoother.get('toneHz') * (0.85 + 0.35 * n2), 120, 2200);
+      const spaceNorm = clamp(smoother.get('space') + 0.30 * n3 + (brain.active ? brain.novelty * 0.12 : 0), 0, 1);
+      const stereoNorm = clamp(smoother.get('stereoW') + 0.20 * Math.abs(c3), 0, 1);
+      const levelNorm = clamp(smoother.get('level'), 0, 1);
+    const _airGain = levelNorm <= 0.01 ? 0.0 : Math.pow(levelNorm, 0.72) * 1.65;
 
       gustPhase = wrapTwoPi(gustPhase + TWO_PI * (0.09 + windNorm * 0.55) * dt);
+      airDriftPhase = wrapTwoPi(airDriftPhase + TWO_PI * (0.035 + gustNorm * 0.12) * dt);
+      const airSlow = 0.5 + 0.5 * Math.sin(airDriftPhase);
       const gustMod = 0.5 + 0.5 * Math.sin(gustPhase);
       gustEnv = Math.max(0, gustEnv * Math.exp(-dt * 1.15));
 
-      const bedCutoffL = clamp(toneHz * (0.55 + 0.65 * gustMod * gustNorm + 0.3 * gustEnv), 160, 2200);
+      const bedCutoffL = clamp(toneHz * (0.55 + 0.65 * gustMod * gustNorm + 0.22 * airSlow + 0.3 * gustEnv), 160, 2200);
       const bedCutoffR = clamp(toneHz * (0.65 + 0.65 * (0.5 + 0.5 * Math.cos(gustPhase * 0.8)) * gustNorm + 0.3 * gustEnv), 180, 2400);
       bedFilterL.frequency.setTargetAtTime(bedCutoffL, now, 0.2);
       bedFilterR.frequency.setTargetAtTime(bedCutoffR, now, 0.2);
 
-      const bedVol = clamp((0.10 + windNorm * 0.16 + gustMod * gustNorm * 0.08) * (0.45 + 0.75 * levelNorm), 0.02, 0.28);
+      const bedVol = clamp((0.12 + windNorm * 0.58 + gustMod * gustNorm * 0.16) * (0.15 + 1.15 * levelNorm), 0.01, 0.78);
       bedGainL.gain.setTargetAtTime(bedVol, now, 0.2);
       bedGainR.gain.setTargetAtTime(bedVol * (0.9 + 0.2 * stereoNorm), now, 0.2);
 
@@ -327,7 +475,16 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       fb2L.gain.setTargetAtTime(fb * 0.70, now, 0.30);
       fb2R.gain.setTargetAtTime(fb * 0.73, now, 0.30);
 
+      const outLevel = levelNorm <= 0.01 ? 0.0 : clamp(Math.pow(levelNorm, 0.72) * 1.65, 0, 1.65);
+      masterGain.gain.setTargetAtTime(outLevel, now, 0.03);
+
+      const bedQ = clamp(0.65 + resoNorm * 7.5, 0.65, 8.5);
+      bedFilterL.Q.setTargetAtTime(bedQ, now, 0.20);
+      bedFilterR.Q.setTargetAtTime(bedQ * 1.08, now, 0.20);
+
       const wet = clamp(0.28 + spaceNorm * 0.35, 0, 0.65);
+      dryBusL.gain.setTargetAtTime(clamp(0.90 * _airGain, 0, 1.65), now, 0.06);
+      dryBusR.gain.setTargetAtTime(clamp(0.90 * _airGain, 0, 1.65), now, 0.06);
       wetL.gain.setTargetAtTime(wet, now, 0.25);
       wetR.gain.setTargetAtTime(wet * 1.03, now, 0.25);
 
@@ -354,18 +511,47 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       }
     },
 
-    onGate({ params = {}, modAmt = 0.6 }) {
+    onGate(payload = {}) {
+      const params = payload.params || {};
+      const modAmt = payload.modAmt ?? 0.6;
       pauseTimer = 0;
       gustEnv = Math.max(gustEnv, 0.95);
-      const toneHz = clamp(Number(params.TONE_HZ) || 620, 120, 2200);
-      const gustNorm = clamp((Number(params.GUST_AMT) || 50) / 100, 0, 1);
-      const resoNorm = clamp((Number(params.RESO) || 40) / 100, 0, 1);
-      const spaceNorm = clamp((Number(params.SPACE) || 55) / 100, 0, 1);
-      const stereoNorm = clamp((Number(params.STEREO_W) || 75) / 100, 0, 1);
-      const levelNorm = clamp(((Number(params.LEVEL) || 70) / 100) * (0.75 + 0.4 * (modAmt || 0.5)), 0, 1);
+      const toneHz = numParam(params, ['TONE_HZ', 'tone_hz', 'toneHz'], 120, 2200, 620);
+      const gustNorm = normParam(params, ['GUST_AMT', 'gust_amt', 'gustAmt'], 0.50);
+      const resoNorm = normParam(params, ['RESO', 'reso'], 0.40);
+      const spaceNorm = normParam(params, ['SPACE', 'space'], 0.55);
+      const stereoNorm = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.75);
+      const levelNorm = clamp(normParam(params, ['LEVEL', 'level'], 0.70) * (0.75 + 0.4 * modAmt), 0, 1);
       const spread = clamp(0.5 + stereoNorm * 0.48, 0.25, 0.98);
 
       spawnGustBurst(toneHz * (0.9 + 0.3 * spaceNorm), gustNorm, resoNorm, spread, levelNorm, 1.2);
+    },
+
+    getTelemetry() {
+      return {
+        engine: 'air',
+        analysis: {
+          rms: Number(analysisRms.toFixed(4)),
+          peak: Number(analysisPeak.toFixed(4)),
+        },
+        cvOut: Number(clamp(analysisRms * 1.6 - 0.3, -1, 1).toFixed(4)),
+        gateOut: analysisPeak > 0.30 ? 1 : 0,
+      };
+    },
+    onAction(actionKey, payload = {}) {
+      if (actionKey === 'GUST_TRG' || actionKey === 'WIND_GUST' || actionKey === 'SYNC_TRG') {
+        pauseTimer = 0;
+        gustEnv = Math.max(gustEnv, 1.0);
+        const params = payload.params || {};
+        spawnGustBurst(
+          numParam(params, ['TONE_HZ', 'tone_hz', 'toneHz'], 120, 2200, 620),
+          normParam(params, ['GUST_AMT', 'gust_amt', 'gustAmt'], 0.65),
+          normParam(params, ['RESO', 'reso'], 0.45),
+          0.85,
+          normParam(params, ['LEVEL', 'level'], 0.75),
+          1.25
+        );
+      }
     },
 
     destroy() {
@@ -375,17 +561,15 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       const nodes = [
         bedFilterL, bedFilterR, bedHpL, bedHpR, bedGainL, bedGainR,
         dryBusL, dryBusR, panL, panR,
-        dL1, dR1, dL2, dR2,
-        modGainL, modGainR,
-        fbLpL, fbLpR,
-        fb1L, fb1R, fb2L, fb2R, wetL, wetR,
-        wetPanL, wetPanR, masterGain
+        dL1, dR1, dL2, dR2, modGainL, modGainR,
+        fbLpL, fbLpR, fb1L, fb1R, fb2L, fb2R,
+        wetL, wetR, wetPanL, wetPanR, masterGain,
       ];
       for (const n of nodes) {
         if (n) {
           try { n.disconnect(); } catch (_) {}
         }
       }
-    }
+    },
   };
 }

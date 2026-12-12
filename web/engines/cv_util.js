@@ -55,6 +55,19 @@ export function createParamSmoother(initial = {}, defaultTauSec = 0.04) {
       cur[key] += (t - cur[key]) * alpha;
       return cur[key];
     },
+    step(dt, tauSec = defaultTauSec) {
+      const safeDt = Math.max(0.001, Math.min(0.5, Number.isFinite(dt) ? dt : 0.05));
+      const alpha = 1 - Math.exp(-safeDt / Math.max(0.002, tauSec));
+      for (const [k, t] of Object.entries(target)) {
+        if (!Number.isFinite(t)) continue;
+        if (!(k in cur) || !Number.isFinite(cur[k])) {
+          cur[k] = t;
+        } else {
+          cur[k] += (t - cur[k]) * alpha;
+        }
+      }
+      return cur;
+    },
     get(key) {
       return cur[key] ?? target[key] ?? 0;
     }

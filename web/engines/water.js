@@ -12,7 +12,7 @@ function safe(v, fallback = 0) {
   return Number.isFinite(v) ? v : fallback;
 }
 
-function softClip(x, ceiling = 0.65) {
+function softClip(x, ceiling = 0.90) {
   const s = safe(x, 0);
   const ax = Math.abs(s);
   const knee = ceiling * 0.72;
@@ -24,6 +24,9 @@ function softClip(x, ceiling = 0.65) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1 / sr;
   const shapeCv = createCvShaper({ slewSec: 0.35, depth: 0.45, maxLfoHz: 1.2 });
@@ -199,7 +202,7 @@ export function createEngine({ audioCtx, out }) {
 
     const surgeDecay = Math.exp(-invSr / 2.2);
     const gateDecay = Math.exp(-invSr / 0.35);
-    const masterScale = p.level * 0.85;
+    const masterScale = clamp(p.level, 0, 1) <= 0.01 ? 0.0 : Math.pow(clamp(p.level, 0, 1), 0.72) * 1.65;
 
     for (let i = 0; i < len; i++) {
       phWave = (phWave + incWave) % TWO_PI;
@@ -269,10 +272,31 @@ export function createEngine({ audioCtx, out }) {
       const bedL = waterBed * flowEnv * (1 - pan * 0.3) + bubL;
       const bedR = waterBed * flowEnv * (0.7 + pan * 0.3) + bubR;
 
-      outL[i] = softClip(bedL * masterScale, 0.65);
-      outR[i] = softClip(bedR * masterScale, 0.65);
+      const _yL = softClip(bedL * masterScale, 0.90);
+      const _yR = softClip(bedR * masterScale, 0.90);
+      outL[i] = _yL;
+      outR[i] = _yR;
+      const _m = 0.5 * (_yL + _yR);
+      rmsAcc += _m * _m;
+      const _pk = Math.max(Math.abs(_yL), Math.abs(_yR));
+      if (_pk > peakHold) peakHold = _pk;
+    }
+    if (frames > 0) {
+      analysisRms = clamp(Math.sqrt(rmsAcc / frames), 0, 1);
+      analysisPeak = clamp(Math.max(peakHold, analysisPeak * 0.92), 0, 0.90);
     }
   };
+    getTelemetry() {
+      return {
+        engine: 'water',
+        analysis: {
+          rms: Number((typeof analysisRms !== 'undefined' ? analysisRms : 0).toFixed(4)),
+          peak: Number((typeof analysisPeak !== 'undefined' ? analysisPeak : 0).toFixed(4)),
+        },
+        cvOut: 0,
+        gateOut: 0,
+      };
+    },
 
   return {
     update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5 }) {

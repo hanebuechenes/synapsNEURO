@@ -1,6 +1,41 @@
 // Bach: lebendige Strömung, kleine Minnaert-Bläschen & feines Plätschern
 import { TWO_PI, clamp, softClip, lpCoeff, createRng, createBubbleBank, wrapStreamEngine } from './water_core.js';
 
+function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo)); }
+function resolveParam(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) if (k in params && params[k] != null && params[k] !== '') return params[k];
+  const low = Object.fromEntries(Object.entries(params).map(([k, v]) => [k.toLowerCase(), v]));
+  for (const k of keys) { const lk = k.toLowerCase(); if (lk in low && low[lk] != null && low[lk] !== '') return low[lk]; }
+  return undefined;
+}
+function extractBrainInfluence(payload, params) {
+  const raw = (payload && (payload.brain || payload.brainState)) || (params && (params.brain || params._brain)) ||
+    (payload && payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) || null;
+  const e = resolveParam(params, ['BRAIN_ENERGY', 'brain_energy', 'coherence']);
+  const t = resolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = resolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
+  const b = raw && typeof raw === 'object' ? raw : {};
+  return {
+    active: Boolean(raw || e !== undefined || t !== undefined || n !== undefined),
+    energy: clamp(Number(b.energy ?? b.coherence ?? e ?? 0.5), 0, 1),
+    tension: clamp(Number(b.tension ?? b.stagnation ?? b.flux_trend ?? t ?? 0.5), 0, 1),
+    novelty: clamp(Number(b.novelty ?? b.reward ?? n ?? 0.5), 0, 1),
+  };
+}
+function extractCvinSignal(payload, params) {
+  const rcv = (payload && (payload.cvin ?? payload.cvIn)) ?? resolveParam(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) val = clamp(Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv, -1.5, 1.5);
+  else if (typeof rcv === 'string' && rcv.trim()) { const x = Number(rcv); if (Number.isFinite(x)) val = clamp(Math.abs(x) > 1.5 ? x / 5.0 : x, -1.5, 1.5); }
+  else if (rcv && typeof rcv === 'object') val = clamp(Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0, -1.5, 1.5);
+  const rg = (payload && (payload.cvinGate ?? payload.cvInGate)) ?? resolveParam(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+  const gate = typeof rg === 'boolean' ? rg : typeof rg === 'number' ? rg > 0.5 :
+    typeof rg === 'string' ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase()) : Math.abs(val) > 0.72;
+  return { value: val, mag: clamp(Math.abs(val), 0, 1.5), gate };
+}
+
 export function createEngine({ audioCtx, out }) {
   const rng = createRng(0x22b3c4d5);
   const bank = createBubbleBank(14);
@@ -80,10 +115,10 @@ export function createEngine({ audioCtx, out }) {
 
       bank.renderSample(invSr, bubOut);
       const pan = clamp(0.5 + sEddy * 0.22 * p.stereo, 0.1, 0.9);
-      const gain = p.level * 0.82;
+      const gain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
 
-      chL[i] = softClip((streamBed * (1 - pan * 0.3) + bubOut[0]) * gain, 0.65);
-      chR[i] = softClip((streamBed * (0.7 + pan * 0.3) + bubOut[1]) * gain, 0.65);
+      chL[i] = softClip((streamBed * (1 - pan * 0.3) + bubOut[0]) * gain, 0.90);
+      chR[i] = softClip((streamBed * (0.7 + pan * 0.3) + bubOut[1]) * gain, 0.90);
     }
   );
 }

@@ -1,6 +1,5 @@
-import { createCvShaper, createParamSmoother } from './cv_util.js';
+import { createCvShaper } from './cv_util.js';
 
-// Cymatics 2D-FDTD-Plattenresonator: direkte Regler-Wirkung mit moderater CV-Modulation
 const TWO_PI = Math.PI * 2;
 const GRID_N = 24;
 const GRID_CELLS = GRID_N * GRID_N;
@@ -34,31 +33,38 @@ function softSat(x, ceiling = 0.88) {
   const sign = x >= 0 ? 1 : -1;
   const over = ax - knee;
   const span = lim - knee;
-  return sign * (knee + span * (over / (over + span)));
+  return sign * (knee + span * (over / (over + span * 1.05)));
 }
 
-function findParamValue(params, keys) {
+function normKey(k) {
+  return String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function resolveParam(params, keys) {
   if (!params || typeof params !== 'object') return undefined;
-  for (const k of keys) {
-    if (k in params && params[k] !== undefined && params[k] !== null) {
+  const list = Array.isArray(keys) ? keys : [keys];
+  for (const k of list) {
+    if (k && Object.prototype.hasOwnProperty.call(params, k) && params[k] !== undefined && params[k] !== null && params[k] !== '') {
       return params[k];
     }
   }
-  const lowerMap = {};
-  for (const [k, v] of Object.entries(params)) {
-    lowerMap[String(k).toLowerCase()] = v;
+  const low = {};
+  for (const [pk, pv] of Object.entries(params)) {
+    if (pv !== undefined && pv !== null && pv !== '') {
+      low[normKey(pk)] = pv;
+    }
   }
-  for (const k of keys) {
-    const lk = String(k).toLowerCase();
-    if (lk in lowerMap && lowerMap[lk] !== undefined && lowerMap[lk] !== null) {
-      return lowerMap[lk];
+  for (const k of list) {
+    const nk = normKey(k);
+    if (nk && Object.prototype.hasOwnProperty.call(low, nk)) {
+      return low[nk];
     }
   }
   return undefined;
 }
 
 function numParam(params, keys, min, max, fallback) {
-  const raw = findParamValue(params, keys);
+  const raw = resolveParam(params, keys);
   if (raw === undefined) return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
@@ -66,44 +72,58 @@ function numParam(params, keys, min, max, fallback) {
 }
 
 function normParam(params, keys, fallbackNorm) {
-  const raw = findParamValue(params, keys);
+  const raw = resolveParam(params, keys);
   if (raw === undefined) return fallbackNorm;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallbackNorm;
-  const scaled = Math.abs(n) <= 1.0 && n >= 0 ? n : n / 100.0;
-  return clamp(scaled, 0, 1);
+  return clamp(n > 1.001 ? n / 100 : n, 0, 1);
+}
+
+function extractBrainInfluence(payload, params) {
+  const raw = (payload && (payload.brain || payload.brainState)) || (params && (params.brain || params._brain)) ||
+    (payload && payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) || null;
+  const e = resolveParam(params, ['BRAIN_ENERGY', 'brain_energy', 'coherence']);
+  const t = resolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = resolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
+  const b = raw && typeof raw === 'object' ? raw : {};
+  return {
+    active: Boolean(raw || e !== undefined || t !== undefined || n !== undefined),
+    energy: clamp(Number(b.energy ?? b.coherence ?? e ?? 0.5), 0, 1),
+    tension: clamp(Number(b.tension ?? b.stagnation ?? b.flux_trend ?? t ?? 0.5), 0, 1),
+    novelty: clamp(Number(b.novelty ?? b.reward ?? n ?? 0.5), 0, 1),
+  };
+}
+
+function extractCvinSignal(payload, params) {
+  const rcv = (payload && (payload.cvin ?? payload.cvIn)) ?? resolveParam(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) val = clamp(Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv, -1.5, 1.5);
+  else if (typeof rcv === 'string' && rcv.trim()) { const x = Number(rcv); if (Number.isFinite(x)) val = clamp(Math.abs(x) > 1.5 ? x / 5.0 : x, -1.5, 1.5); }
+  else if (rcv && typeof rcv === 'object') val = clamp(Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0, -1.5, 1.5);
+  const rg = (payload && (payload.cvinGate ?? payload.cvInGate)) ?? resolveParam(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+  const gate = typeof rg === 'boolean' ? rg : typeof rg === 'number' ? rg > 0.5 :
+    typeof rg === 'string' ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase()) : Math.abs(val) > 0.72;
+  return { value: val, mag: clamp(Math.abs(val), 0, 1.5), gate };
 }
 
 export function createEngine({ audioCtx, out }) {
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1.0 / sr;
-  const shapeCv = createCvShaper({ slewSec: 0.04, depth: 0.25, maxLfoHz: 1.5 });
+  const shapeCv = createCvShaper({ slewSec: 0.25, depth: 0.25, maxLfoHz: 0.6 });
 
-  const smoother = createParamSmoother(
-    {
-      hitX: 0.35,
-      hitY: 0.40,
-      scanSpd: 0.52,
-      scanDep: 0.85,
-      stiff: 0.64,
-      decay: 0.84,
-      pitch: 105,
-      strikeR: 0.50,
-      stereoW: 0.82,
-      space: 0.52,
-      deepRoom: 0.48,
-      level: 0.70,
-    },
-    0.012
-  );
+  let lastCvinGate = false;
 
-  const bufSize = 512;
+  const bufSize = 2048;
   const proc = audioCtx.createScriptProcessor(bufSize, 0, 2);
 
   const uCurr = new Float32Array(GRID_CELLS);
   const uPrev = new Float32Array(GRID_CELLS);
 
-  const roomCap = Math.max(16384, Math.floor(sr * 2.4));
+  const roomCap = Math.max(16384, Math.floor(sr * 2.5));
   const echoL = new Float32Array(roomCap);
   const echoR = new Float32Array(roomCap);
   let echoIdx = 0;
@@ -125,7 +145,7 @@ export function createEngine({ audioCtx, out }) {
 
   let pickX = 0.5;
   let pickY = 0.5;
-  let lastNow = audioCtx.currentTime;
+  let lastNow = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
 
   let liveCfg = {
     hitX: 0.35,
@@ -144,9 +164,9 @@ export function createEngine({ audioCtx, out }) {
 
   function excitePlate(strength = 0.85, cfg = liveCfg, jitter = true) {
     const s = clamp(strength, 0.1, 1.0);
-    activeHitX = clamp(cfg.hitX + (jitter ? randSigned() * 0.12 : 0.0), 0.12, 0.88);
-    activeHitY = clamp(cfg.hitY + (jitter ? randSigned() * 0.12 : 0.0), 0.12, 0.88);
-    queuedImpulse = Math.max(queuedImpulse, s * 0.8);
+    activeHitX = clamp(cfg.hitX + (jitter ? randSigned() * 0.08 : 0.0), 0.12, 0.88);
+    activeHitY = clamp(cfg.hitY + (jitter ? randSigned() * 0.08 : 0.0), 0.12, 0.88);
+    queuedImpulse = Math.max(queuedImpulse, s * 0.85);
 
     const cx = Math.floor(activeHitX * (GRID_N - 3)) + 1;
     const cy = Math.floor(activeHitY * (GRID_N - 3)) + 1;
@@ -157,7 +177,7 @@ export function createEngine({ audioCtx, out }) {
         const y = clamp(cy + dy, 1, GRID_N - 2);
         const w = (dx === 0 && dy === 0) ? 1.0 : ((dx === 0 || dy === 0) ? 0.5 : 0.25);
         const idx = y * GRID_N + x;
-        uCurr[idx] = clamp(uCurr[idx] + s * 0.32 * w, -0.9, 0.9);
+        uCurr[idx] = clamp(uCurr[idx] + s * 0.36 * w, -0.9, 0.9);
       }
     }
   }
@@ -167,7 +187,7 @@ export function createEngine({ audioCtx, out }) {
       const cx = Math.floor(clamp(hitX, 0.12, 0.88) * (GRID_N - 3)) + 1;
       const cy = Math.floor(clamp(hitY, 0.12, 0.88) * (GRID_N - 3)) + 1;
       const idx = cy * GRID_N + cx;
-      uCurr[idx] = clamp(uCurr[idx] + impulse * 0.11, -0.9, 0.9);
+      uCurr[idx] = clamp(uCurr[idx] + impulse * 0.13, -0.9, 0.9);
     }
 
     const c2 = clamp(0.04 + stiffness * 0.205, 0.04, 0.245);
@@ -228,6 +248,12 @@ export function createEngine({ audioCtx, out }) {
     const cfg = liveCfg;
     const blockSec = frames * invSr;
 
+    if (cfg.level <= 0.005) {
+      outL.fill(0);
+      outR.fill(0);
+      return;
+    }
+
     const hitX = clamp(cfg.hitX, 0.1, 0.9);
     const hitY = clamp(cfg.hitY, 0.1, 0.9);
     const scanSpd = clamp(cfg.scanSpd, 0.0, 1.0);
@@ -235,78 +261,80 @@ export function createEngine({ audioCtx, out }) {
     const stiff = clamp(cfg.stiff, 0.05, 0.95);
     const decay = clamp(cfg.decay, 0.05, 0.99);
     const pitchHz = clamp(cfg.pitch, 40, 440);
-    const strikeRate = clamp(cfg.strikeR * 4.0, 0.0, 4.0);
+    const strikeRate = clamp(cfg.strikeR * 4.5, 0.0, 4.5);
     const stereoW = clamp(cfg.stereoW, 0.0, 1.0);
     const space = clamp(cfg.space, 0.0, 1.0);
     const deepRoom = clamp(cfg.deepRoom, 0.0, 1.0);
 
-    const spdX = 0.04 + scanSpd * 2.2;
-    const spdY = 0.03 + scanSpd * 1.9;
+    const spdX = 0.05 + scanSpd * 2.4;
+    const spdY = 0.04 + scanSpd * 2.0;
     scanPhaseX = wrapTwoPi(scanPhaseX + TWO_PI * spdX * blockSec);
     scanPhaseY = wrapTwoPi(scanPhaseY + TWO_PI * spdY * blockSec);
 
-    const rad = 0.03 + 0.40 * scanDep;
+    const rad = 0.03 + 0.42 * scanDep;
     const targetX = clamp(hitX + rad * Math.sin(scanPhaseX), 0.1, 0.9);
     const targetY = clamp(hitY + rad * Math.cos(scanPhaseY), 0.1, 0.9);
-    pickX += 0.22 * (targetX - pickX);
-    pickY += 0.22 * (targetY - pickY);
+    pickX += 0.25 * (targetX - pickX);
+    pickY += 0.25 * (targetY - pickY);
 
-    if (strikeRate > 0.01) {
+    if (strikeRate > 0.02) {
       clkPhase += strikeRate * blockSec;
       if (clkPhase >= 1.0) {
         clkPhase -= 1.0;
-        excitePlate(0.6 + 0.35 * rand01(), cfg, true);
+        excitePlate(0.65 + 0.30 * rand01(), cfg, true);
       }
     }
 
-    const stepsPerSec = clamp(pitchHz * (16.0 + stiff * 26.0), 650, 8200);
+    const stepsPerSec = clamp(pitchHz * (18.0 + stiff * 28.0), 700, 8600);
     fdtdAccum += stepsPerSec * blockSec;
     const nSteps = Math.min(20, Math.floor(fdtdAccum));
     fdtdAccum -= nSteps;
 
-    const stepImpulse = queuedImpulse * 0.5;
-    queuedImpulse *= 0.5;
-    const microStir = (0.018 + 0.03 * (1.0 - decay * 0.4)) * randSigned();
+    const stepImpulse = queuedImpulse * 0.55;
+    queuedImpulse *= 0.45;
+    const microStir = (0.008 + 0.012 * (1.0 - decay * 0.4)) * randSigned();
 
     for (let s = 0; s < nSteps; s++) {
-      stepPlateFdtd(stiff, decay, activeHitX, activeHitY, s === 0 ? (stepImpulse + microStir) : microStir * 0.5);
+      stepPlateFdtd(stiff, decay, hitX, hitY, s === 0 ? (stepImpulse + microStir) : microStir * 0.5);
     }
 
     const pL = samplePlate(pickX, pickY);
     const pR = samplePlate(clamp(1.0 - pickX * 0.8, 0.1, 0.9), clamp(1.0 - pickY * 0.8, 0.1, 0.9));
 
-    const delaySamples = Math.floor(clamp(sr * (0.02 + space * 0.18), 16, roomCap - 16));
-    const deepSamples = Math.floor(clamp(sr * (0.25 + deepRoom * 1.25), 64, roomCap - 16));
-    const fb = clamp((0.12 + space * 0.45) * (0.5 + 0.5 * deepRoom), 0.0, 0.62);
+    const delaySamples = Math.floor(clamp(sr * (0.025 + space * 0.19), 16, roomCap - 16));
+    const deepSamples = Math.floor(clamp(sr * (0.28 + deepRoom * 1.35), 64, roomCap - 16));
+    const fb = clamp((0.14 + space * 0.44) * (0.55 + 0.45 * deepRoom), 0.0, 0.62);
     const wet = clamp(space * 0.60, 0.0, 0.65);
     const dry = 1.0 - 0.18 * wet;
 
-    const hpAlpha = clamp(TWO_PI * 75.0 * invSr, 0.001, 0.05);
-    const cutHz = clamp(pitchHz * (2.2 + stiff * 10.0), 160, 8000);
+    const hpAlpha = clamp(TWO_PI * 65.0 * invSr, 0.001, 0.05);
+    const cutHz = clamp(pitchHz * (2.5 + stiff * 11.0), 180, 8500);
     const lpAlpha = clamp((TWO_PI * cutHz) / (sr + TWO_PI * cutHz), 0.02, 0.88);
 
-    // Pegelkurve, damit auch moderate Reglerstände (z. B. 15–30 %) klar hörbar sind
-    const gainOut = Math.pow(clamp(cfg.level, 0.0, 1.0), 0.65) * 1.9;
+    const gainOut = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
+
+        let rmsAcc = 0.0;
+    let peakHold = 0.0;
 
     for (let i = 0; i < frames; i++) {
       const mid = 0.5 * (pL + pR);
-      const side = 0.5 * (pL - pR) * (0.15 + 1.55 * stereoW);
-      const sL = (mid + side) * 2.8;
-      const sR = (mid - side) * 2.8;
+      const side = 0.5 * (pL - pR) * (0.15 + 1.65 * stereoW);
+      const sL = (mid + side) * 0.65;
+      const sR = (mid - side) * 0.65;
 
       const dL = echoL[(echoIdx - delaySamples + roomCap) % roomCap] || 0.0;
       const dR = echoR[(echoIdx - delaySamples + roomCap) % roomCap] || 0.0;
       const dpL = echoL[(echoIdx - deepSamples + roomCap) % roomCap] || 0.0;
       const dpR = echoR[(echoIdx - deepSamples + roomCap) % roomCap] || 0.0;
 
-      lpDeepL += 0.015 * (dpL - lpDeepL);
-      lpDeepR += 0.015 * (dpR - lpDeepR);
+      lpDeepL += 0.014 * (dpL - lpDeepL);
+      lpDeepR += 0.014 * (dpR - lpDeepR);
 
       const echoMixL = dL * (1.0 - 0.5 * deepRoom) + lpDeepL * (0.5 * deepRoom);
       const echoMixR = dR * (1.0 - 0.5 * deepRoom) + lpDeepR * (0.5 * deepRoom);
 
-      echoL[echoIdx] = softSat(sL * 0.55 + echoMixR * fb, 0.80);
-      echoR[echoIdx] = softSat(sR * 0.55 + echoMixL * fb, 0.80);
+      echoL[echoIdx] = softSat(sL * 0.55 + echoMixR * fb, 0.90);
+      echoR[echoIdx] = softSat(sR * 0.55 + echoMixL * fb, 0.90);
       echoIdx = (echoIdx + 1) % roomCap;
 
       const mixL = sL * dry + echoMixL * wet;
@@ -321,81 +349,91 @@ export function createEngine({ audioCtx, out }) {
       const cleanL = lpOutL - hpOutL;
       const cleanR = lpOutR - hpOutR;
 
-      outL[i] = softSat(cleanL * gainOut, 0.88);
-      outR[i] = softSat(cleanR * gainOut, 0.88);
+      const _yL = softSat(cleanL * gainOut, 0.58);
+      const _yR = softSat(cleanR * gainOut, 0.58);
+      outL[i] = _yL;
+      outR[i] = _yR;
+      const _m = 0.5 * (_yL + _yR);
+      rmsAcc += _m * _m;
+      const _pk = Math.max(Math.abs(_yL), Math.abs(_yR));
+      if (_pk > peakHold) peakHold = _pk;
+    }
+
+    if (frames > 0) {
+      analysisRms = clamp(Math.sqrt(rmsAcc / frames), 0, 1);
+      analysisPeak = clamp(Math.max(peakHold, analysisPeak * 0.92), 0, 0.90);
     }
   };
 
-  proc.connect(out);
+  proc.connect(out || audioCtx.destination);
 
   return {
-    update({ now, f0 = 105, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.25, params = {} }) {
-      const dt = Math.max(0.001, Math.min(0.25, now - lastNow));
+    update(payload = {}) {
+      const params = (payload && (payload.params || payload.nodeParams || payload.values)) || payload || {};
+      const now = Number.isFinite(payload.now) ? payload.now : (Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0);
       lastNow = now;
 
-      // Dezentere CV-Beimischung, damit manuelle Regleränderungen nicht wegwandern
-      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt: clamp(modAmt * 0.35, 0, 0.35) });
-      const pitchFactor = Math.pow(2, clamp(cv0 * 0.15 * shaped.amt, -0.25, 0.25));
+      const cv0 = Number.isFinite(payload.cv0) ? payload.cv0 : 0;
+      const cv1 = Number.isFinite(payload.cv1) ? payload.cv1 : 0;
+      const cv2 = Number.isFinite(payload.cv2) ? payload.cv2 : 0;
+      const cv3 = Number.isFinite(payload.cv3) ? payload.cv3 : 0;
+      const modAmt = Number.isFinite(payload.modAmt) ? payload.modAmt : 0.25;
 
-      const hitX = clamp(normParam(params, ['HIT_X', 'hit_x', 'hitX'], 0.35) + 0.05 * (shaped.n0 - 0.5), 0.05, 0.95);
-      const hitY = clamp(normParam(params, ['HIT_Y', 'hit_y', 'hitY'], 0.40) + 0.05 * (shaped.n1 - 0.5), 0.05, 0.95);
-      const scanSpd = clamp(normParam(params, ['SCAN_SPD', 'scan_spd', 'scanSpd'], 0.52) + 0.05 * (shaped.n1 - 0.5), 0.0, 1.0);
-      const scanDep = clamp(normParam(params, ['SCAN_DEP', 'scan_dep', 'scanDep'], 0.85) + 0.05 * (shaped.n2 - 0.5), 0.0, 1.0);
-      const stiff = clamp(normParam(params, ['STIFF', 'stiff'], 0.64) + 0.05 * (shaped.n2 - 0.5), 0.05, 0.95);
-      const decay = clamp(normParam(params, ['DECAY', 'decay'], 0.84), 0.05, 0.99);
-      const pitch = clamp(numParam(params, ['PITCH', 'pitch', 'BASE_HZ', 'baseHz'], 40, 440, Number.isFinite(f0) ? f0 : 105) * pitchFactor, 35, 680);
-      const strikeR = clamp(normParam(params, ['STRIKE_R', 'strike_r', 'strikeR'], 0.50), 0.0, 1.0);
-      const stereoW = clamp(normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.82), 0.0, 1.0);
-      const space = clamp(normParam(params, ['SPACE', 'space'], 0.52) + 0.05 * (shaped.n3 - 0.5), 0.0, 1.0);
-      const deepRoom = clamp(normParam(params, ['DEEP_ROOM', 'deep_room', 'deepRoom'], 0.48) + 0.05 * (shaped.n3 - 0.5), 0.0, 1.0);
-            const level = clamp(normParam(params, ['LEVEL', 'level'], 0.70), 0.0, 1.0);
-      if (Math.abs(level - (window.__cymLastLevel ?? -1)) > 0.005) {
-        window.__cymLastLevel = level;
-        try { console.log('[cymatics LEVEL]', { level, rawLevel: params?.LEVEL ?? params?.level }); } catch (_) {}
+      const brain = extractBrainInfluence(payload, params);
+      const cvin = extractCvinSignal(payload, params);
+      if (cvin.gate && !lastCvinGate) {
+        excitePlate(clamp(0.8 + cvin.mag * 0.25, 0.5, 1.0), liveCfg, true);
       }
+      lastCvinGate = cvin.gate;
 
-      smoother.setTargets({
-        hitX,
-        hitY,
-        scanSpd,
-        scanDep,
-        stiff,
-        decay,
-        pitch,
-        strikeR,
-        stereoW,
-        space,
-        deepRoom,
-        level,
-      });
+      const bEn = brain.active ? (brain.energy - 0.5) : 0;
+      const bTe = brain.active ? (brain.tension - 0.5) : 0;
+      const bNo = brain.active ? (brain.novelty - 0.5) : 0;
+
+      const shaped = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt: clamp(modAmt * 0.35, 0, 0.35) });
+      const pitchFactor = Math.pow(2, clamp(cv0 * 0.25 + cvin.value * 0.10 + bNo * 0.04, -0.45, 0.45));
+
+      const hitX = clamp(normParam(params, ['HIT_X', 'hit_x', 'hitX'], 0.35) + bNo * 0.08, 0.05, 0.95);
+      const hitY = clamp(normParam(params, ['HIT_Y', 'hit_y', 'hitY'], 0.40) + bEn * 0.08, 0.05, 0.95);
+      const scanSpd = clamp(normParam(params, ['SCAN_SPD', 'scan_spd', 'scanSpd'], 0.52) + cv1 * 0.12 + bEn * 0.10, 0.0, 1.0);
+      const scanDep = clamp(normParam(params, ['SCAN_DEP', 'scan_dep', 'scanDep'], 0.85) + bNo * 0.08, 0.0, 1.0);
+      const stiff = clamp(normParam(params, ['STIFF', 'stiff'], 0.64) + cv2 * 0.14 + bTe * 0.10, 0.05, 0.95);
+      const decay = clamp(normParam(params, ['DECAY', 'decay'], 0.84) + bEn * 0.06, 0.05, 0.99);
+      const pitch = clamp(numParam(params, ['PITCH', 'pitch', 'BASE_HZ', 'baseHz'], 40, 440, 105) * pitchFactor, 35, 680);
+      const strikeR = clamp(normParam(params, ['STRIKE_R', 'strike_r', 'strikeR'], 0.50) + cvin.mag * 0.08, 0.0, 1.0);
+      const stereoW = clamp(normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.82) + cv3 * 0.10, 0.0, 1.0);
+      const space = clamp(normParam(params, ['SPACE', 'space'], 0.52) + cv3 * 0.12 + bNo * 0.08, 0.0, 1.0);
+      const deepRoom = clamp(normParam(params, ['DEEP_ROOM', 'deep_room', 'deepRoom'], 0.48) + bTe * 0.08, 0.0, 1.0);
+      const level = clamp(normParam(params, ['LEVEL', 'level'], 0.70), 0.0, 1.0);
 
       liveCfg = {
-        hitX: smoother.get('hitX'),
-        hitY: smoother.get('hitY'),
-        scanSpd: smoother.get('scanSpd'),
-        scanDep: smoother.get('scanDep'),
-        stiff: smoother.get('stiff'),
-        decay: smoother.get('decay'),
-        pitch: smoother.get('pitch'),
-        strikeR: smoother.get('strikeR'),
-        stereoW: smoother.get('stereoW'),
-        space: smoother.get('space'),
-        deepRoom: smoother.get('deepRoom'),
-        level: smoother.get('level'),
+        hitX, hitY, scanSpd, scanDep, stiff, decay, pitch, strikeR, stereoW, space, deepRoom, level,
       };
+      void shaped;
 
-      if (Math.abs(cv1) > 0.88) {
-        excitePlate(0.75, liveCfg, true);
+      if (Math.abs(cv1) > 0.85) {
+        excitePlate(0.80, liveCfg, true);
       }
-      void dt;
+    },
+    getTelemetry() {
+      return {
+        engine: 'cymatics',
+        analysis: {
+          rms: Number(analysisRms.toFixed(4)),
+          peak: Number(analysisPeak.toFixed(4)),
+        },
+        cvOut: Number(clamp(analysisRms * 1.6 - 0.3, -1, 1).toFixed(4)),
+        gateOut: analysisPeak > 0.30 ? 1 : 0,
+      };
     },
     onAction(actionKey) {
-      if (actionKey === 'STRIKE') {
-        excitePlate(0.95, liveCfg, true);
+      const k = String(actionKey || '').trim().toUpperCase();
+      if (!k || k === 'STRIKE' || k === 'SYNC_TRG' || k === 'FILL' || k === 'SWELL' || k === 'SHIFT' || k === 'PULSE') {
+        excitePlate(0.90, liveCfg, true);
       }
     },
     onGate() {
-      excitePlate(0.75, liveCfg, true);
+      excitePlate(0.80, liveCfg, true);
     },
     destroy() {
       try {

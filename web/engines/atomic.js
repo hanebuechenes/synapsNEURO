@@ -1,17 +1,146 @@
-import { createCvShaper } from './cv_util.js';
+import { createCvShaper, createParamSmoother } from './cv_util.js';
 
 function clamp(v, lo, hi) {
+  if (!Number.isFinite(v)) return lo;
   return Math.max(lo, Math.min(hi, v));
 }
 
-// Atomic Engine – organische Zerfalls- & Teilchen-Ereignisse mit weitem Stereo-Echo
+function resolveParamValue(params, keys) {
+  if (!params) return undefined;
+  const list = Array.isArray(keys) ? keys : [keys];
+  for (const k of list) {
+    if (k && Object.prototype.hasOwnProperty.call(params, k) && params[k] !== undefined && params[k] !== null) {
+      return params[k];
+    }
+  }
+  return undefined;
+}
+
+function numParam(params, keys, min, max, fallback) {
+  const raw = resolveParamValue(params, keys);
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return clamp(n, min, max);
+}
+
+function normParam(params, keys, fallbackNorm) {
+  const raw = resolveParamValue(params, keys);
+  if (raw === undefined) return fallbackNorm;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallbackNorm;
+  return clamp(n > 1 ? n / 100 : n, 0, 1);
+}
+
+const WORLDS = ['orbitals', 'decay', 'plasma', 'lattice'];
+
+function resolveWorld(params, fallbackIndex = 0) {
+  const raw = resolveParamValue(params, ['WORLD', 'world', 'ATOM_WORLD', 'atom_world', 'MODE', 'mode']);
+  if (typeof raw === 'string') {
+    const low = raw.trim().toLowerCase();
+    const idx = WORLDS.indexOf(low);
+    if (idx >= 0) return { index: idx, name: WORLDS[idx] };
+  }
+  if (raw !== undefined && Number.isFinite(Number(raw))) {
+    const n = Number(raw);
+    const idx = n <= 1 && n >= 0 && WORLDS.length > 1
+      ? Math.min(WORLDS.length - 1, Math.floor(n * WORLDS.length))
+      : ((Math.round(n) % WORLDS.length) + WORLDS.length) % WORLDS.length;
+    return { index: idx, name: WORLDS[idx] };
+  }
+  const idx = ((fallbackIndex % WORLDS.length) + WORLDS.length) % WORLDS.length;
+  return { index: idx, name: WORLDS[idx] };
+}
+
+function makeSoftDriveCurve(amount = 0.25, samples = 256) {
+  const curve = new Float32Array(samples);
+  const k = 1 + clamp(amount, 0, 1) * 7.5;
+  const norm = Math.tanh(k);
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / (samples - 1) - 1;
+    curve[i] = Math.tanh(k * x) / norm;
+  }
+  return curve;
+}
+
+function extractBrainInfluence(payload = {}, params = {}) {
+  const src =
+    payload.brain ||
+    payload.brainState ||
+    params.brain ||
+    params._brain ||
+    (payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) ||
+    (payload.statusData && (payload.statusData.brain || payload.statusData.brain_state)) ||
+    null;
+
+  if (!src || typeof src !== 'object') {
+    const rawEnergy = resolveParamValue(params, ['BRAIN_ENERGY', 'brain_energy', 'brainEnergy', 'coherence']);
+    const energy = rawEnergy !== undefined ? normParam({ v: rawEnergy }, 'v', 0.5) : 0.5;
+    return { active: false, energy, tension: 0.0, novelty: 0.0 };
+  }
+
+  const energy = clamp(Number(src.energy ?? src.activity ?? src.coherence ?? 0.5), 0, 1);
+  const tension = clamp(Number(src.tension ?? src.saturation ?? src.stress ?? 0.0), 0, 1);
+  const novelty = clamp(Number(src.novelty ?? src.stagnation ?? src.drift ?? 0.0), 0, 1);
+  return { active: true, energy, tension, novelty };
+}
+
+function extractCvinSignal(payload = {}, params = {}) {
+  const rawCvIn =
+    payload.cvin ??
+    payload.cvIn ??
+    resolveParamValue(params, ['CVIN', 'cvin', 'cv_in', 'cvIn']) ??
+    (payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+
+  let cvInVal = 0;
+  let cvInGate = false;
+
+  if (typeof rawCvIn === 'number' && Number.isFinite(rawCvIn)) {
+    cvInVal = rawCvIn;
+  } else if (rawCvIn && typeof rawCvIn === 'object') {
+    cvInVal = Number(rawCvIn.value ?? rawCvIn.val ?? rawCvIn.cv ?? 0) || 0;
+    cvInGate = Boolean(rawCvIn.gate ?? rawCvIn.trig ?? rawCvIn.trigger ?? false);
+  }
+
+  const extraGate = Boolean(
+    payload.cvinGate ??
+    payload.gate ??
+    resolveParamValue(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate'])
+  );
+
+  const mag = clamp(Math.abs(cvInVal) > 1 ? Math.abs(cvInVal) / 5 : Math.abs(cvInVal), 0, 1);
+  return { value: cvInVal, mag, gate: cvInGate || extraGate };
+}
+
+// Atomic Engine – mehrstimmige atomare Klangwelten (Orbitals, Decay, Plasma, Lattice)
+// mit Stereo-Effekten, Sub-/Schalen-Stimmen, Zufallsmodulation und CVIN/Brain-Anbindung.
 export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
-  const shapeCv = createCvShaper({ slewSec: 0.55, depth: 0.55, maxLfoHz: 0.9 });
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+
+  const shapeCv = createCvShaper({ slewSec: 0.45, depth: 0.65, maxLfoHz: 1.2 });
+  const smoother = createParamSmoother(
+    {
+      flux: 0.50,
+      carHz: 220,
+      fmIdx: 0.45,
+      decay: 0.42,
+      space: 0.58,
+      stereoW: 0.78,
+      level: 0.72,
+      chaos: 0.45,
+    },
+    0.10
+  );
+
   const noiseBuf = makeNoiseBuffer(audioCtx);
   const hasStereo = typeof audioCtx.createStereoPanner === 'function';
 
-  // Deterministischer PRNG für nicht-repetitive Zerfalls-Ereignisse & Raumverteilung
   let rngState = 0x7F4A7C15 >>> 0;
+  function reseed(seedVal) {
+    const s = (Math.floor(Number(seedVal) * 2654435761) ^ 0x9E3779B9) >>> 0;
+    rngState = (s || 0x7F4A7C15) >>> 0;
+  }
   function nextRand() {
     rngState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0;
     rngState ^= rngState >>> 15;
@@ -25,10 +154,15 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   function randSigned() {
     return nextRand() * 2 - 1;
   }
+  function pick(arr) {
+    return arr[Math.floor(nextRand() * arr.length) % arr.length];
+  }
 
+  let lastSeedParam = null;
+  let worldIndex = 0;
   let pulseEnv = 0.25;
+  let lastCvinGate = false;
 
-  // Weites Stereo-Bus- & Raum-Echo-Netz
   const dryBusL = audioCtx.createGain();
   const dryBusR = audioCtx.createGain();
   dryBusL.gain.value = 0.85;
@@ -36,8 +170,31 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
 
   const panL = hasStereo ? audioCtx.createStereoPanner() : null;
   const panR = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (panL) panL.pan.value = -0.80;
-  if (panR) panR.pan.value = 0.80;
+  if (panL) panL.pan.value = -0.82;
+  if (panR) panR.pan.value = 0.82;
+
+  // Sanfter Sättigungs- & Klangformungszweig
+  const shaper = typeof audioCtx.createWaveShaper === 'function' ? audioCtx.createWaveShaper() : null;
+  if (shaper) {
+    shaper.curve = makeSoftDriveCurve(0.22);
+    shaper.oversample = '2x';
+  }
+  const postFilter = audioCtx.createBiquadFilter();
+  postFilter.type = 'lowpass';
+  postFilter.frequency.value = 4800;
+  postFilter.Q.value = 0.7;
+
+  // Stereo-Chorus / Ensemble + Raum-Delay
+  const chorusL = audioCtx.createDelay(0.15);
+  const chorusR = audioCtx.createDelay(0.15);
+  chorusL.delayTime.value = 0.019;
+  chorusR.delayTime.value = 0.027;
+  const chorusDepthL = audioCtx.createGain();
+  const chorusDepthR = audioCtx.createGain();
+  chorusDepthL.gain.value = 0.004;
+  chorusDepthR.gain.value = 0.005;
+  const chorusMix = audioCtx.createGain();
+  chorusMix.gain.value = 0.24;
 
   const dL1 = audioCtx.createDelay(4.0);
   const dR1 = audioCtx.createDelay(4.0);
@@ -53,18 +210,18 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   const modGainL = audioCtx.createGain();
   const modGainR = audioCtx.createGain();
   modLfoL.type = 'sine';
-  modLfoR.type = 'sine';
-  modLfoL.frequency.value = 0.041;
-  modLfoR.frequency.value = 0.027;
-  modGainL.gain.value = 0.012;
-  modGainR.gain.value = 0.016;
+  modLfoR.type = 'triangle';
+  modLfoL.frequency.value = 0.053;
+  modLfoR.frequency.value = 0.037;
+  modGainL.gain.value = 0.014;
+  modGainR.gain.value = 0.018;
 
   const fbLpL = audioCtx.createBiquadFilter();
   const fbLpR = audioCtx.createBiquadFilter();
   fbLpL.type = 'lowpass';
   fbLpR.type = 'lowpass';
-  fbLpL.frequency.value = 1800;
-  fbLpR.frequency.value = 2000;
+  fbLpL.frequency.value = 2200;
+  fbLpR.frequency.value = 2400;
 
   const fb1L = audioCtx.createGain();
   const fb1R = audioCtx.createGain();
@@ -82,22 +239,59 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
 
   const wetPanL = hasStereo ? audioCtx.createStereoPanner() : null;
   const wetPanR = hasStereo ? audioCtx.createStereoPanner() : null;
-  if (wetPanL) wetPanL.pan.value = -0.90;
-  if (wetPanR) wetPanR.pan.value = 0.90;
+  if (wetPanL) wetPanL.pan.value = -0.92;
+  if (wetPanR) wetPanR.pan.value = 0.92;
+
+  const compressor = typeof audioCtx.createDynamicsCompressor === 'function'
+    ? audioCtx.createDynamicsCompressor()
+    : null;
+  if (compressor) {
+    compressor.threshold.value = -14;
+    compressor.knee.value = 18;
+    compressor.ratio.value = 3.5;
+    compressor.attack.value = 0.012;
+    compressor.release.value = 0.18;
+  }
 
   const masterGain = audioCtx.createGain();
   masterGain.gain.value = 0.92;
 
+  const sink = compressor || masterGain;
+  if (compressor) {
+    compressor.connect(masterGain);
+  }
+  masterGain.connect(out);
+
   if (panL && panR) {
     dryBusL.connect(panL);
     dryBusR.connect(panR);
-    panL.connect(masterGain);
-    panR.connect(masterGain);
+    if (shaper) {
+      panL.connect(shaper);
+      panR.connect(shaper);
+      shaper.connect(postFilter);
+    } else {
+      panL.connect(postFilter);
+      panR.connect(postFilter);
+    }
+    postFilter.connect(sink);
   } else {
-    dryBusL.connect(masterGain);
-    dryBusR.connect(masterGain);
+    dryBusL.connect(postFilter);
+    dryBusR.connect(postFilter);
+    postFilter.connect(sink);
   }
 
+  // Chorus-Abzweig
+  dryBusL.connect(chorusL);
+  dryBusR.connect(chorusR);
+  modLfoL.connect(chorusDepthL);
+  modLfoR.connect(chorusDepthR);
+  chorusDepthL.connect(chorusL.delayTime);
+  chorusDepthR.connect(chorusR.delayTime);
+  chorusL.connect(chorusMix);
+  chorusR.connect(chorusMix);
+  chorusMix.connect(sink);
+
+  // Stereo-Delay-Netzwerk
   modLfoL.connect(modGainL);
   modLfoR.connect(modGainR);
   modGainL.connect(dL2.delayTime);
@@ -131,21 +325,19 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   if (wetPanL && wetPanR) {
     wetL.connect(wetPanL);
     wetR.connect(wetPanR);
-    wetPanL.connect(masterGain);
-    wetPanR.connect(masterGain);
+    wetPanL.connect(sink);
+    wetPanR.connect(sink);
   } else {
-    wetL.connect(masterGain);
-    wetR.connect(masterGain);
+    wetL.connect(sink);
+    wetR.connect(sink);
   }
-
-  masterGain.connect(out);
 
   const t0 = audioCtx.currentTime;
   modLfoL.start(t0);
   modLfoR.start(t0);
 
   let activeVoices = 0;
-  const maxVoices = 4;
+  const maxVoices = 8;
 
   function acquireSlot() {
     if (activeVoices >= maxVoices) return false;
@@ -181,41 +373,62 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     };
   }
 
-  // Schicht 1: Organischer Zerfalls-Impuls (weich gefilterter FM-/Resonanz-Klangkörper)
-  function spawnDecayCluster(carHz, fmNorm, decayNorm, stereoSpread, levelNorm, boost = 1.0) {
+  function spawnOrbitalVoice(worldName, carHz, fmNorm, decayNorm, stereoSpread, levelNorm, chaosNorm, boost = 1.0) {
     if (!acquireSlot()) return;
     const t = audioCtx.currentTime;
 
     const carrier = audioCtx.createOscillator();
+    const subOsc = audioCtx.createOscillator();
     const mod = audioCtx.createOscillator();
     const modGain = audioCtx.createGain();
+    const subGain = audioCtx.createGain();
     const lp = audioCtx.createBiquadFilter();
     const env = audioCtx.createGain();
 
-    const fCar = clamp(carHz * randRange(0.72, 1.38), 65, 1100);
-    const fMod = clamp(fCar * (1.41 + randRange(-0.25, 0.45) + fmNorm * 1.1), 90, 2600);
-    const attack = randRange(0.015, 0.14);
-    const release = clamp(0.18 + decayNorm * 1.45 + randRange(0.05, 0.45), 0.18, 2.2);
+    const shellRatios = worldName === 'lattice'
+      ? [1.0, 1.414, 1.732, 2.236, 2.828]
+      : worldName === 'plasma'
+        ? [0.5, 1.0, 1.5, 2.0]
+        : [1.0, 1.25, 1.5, 2.0, 2.5];
+    const ratio = pick(shellRatios);
+    const detuneCents = randSigned() * (8 + chaosNorm * 32);
+
+    const fCar = clamp(carHz * ratio * randRange(0.85, 1.18), 55, 1600);
+    const modMult = worldName === 'lattice'
+      ? pick([1.414, 2.236, 3.162, 1.732])
+      : worldName === 'plasma'
+        ? pick([0.5, 1.0, 2.0, 3.0])
+        : (1.25 + randRange(-0.2, 0.5) + fmNorm * 1.4);
+    const fMod = clamp(fCar * modMult, 70, 3200);
+
+    const attack = randRange(0.012, worldName === 'plasma' ? 0.24 : 0.14);
+    const release = clamp(0.18 + decayNorm * 1.55 + randRange(0.04, 0.5), 0.16, 2.4);
     const dur = attack + release;
 
-    carrier.type = nextRand() < 0.7 ? 'sine' : 'triangle';
+    carrier.type = worldName === 'plasma' ? 'sawtooth' : (nextRand() < 0.65 ? 'sine' : 'triangle');
     carrier.frequency.setValueAtTime(fCar, t);
-    carrier.frequency.exponentialRampToValueAtTime(clamp(fCar * randRange(0.75, 1.18), 55, 1100), t + dur);
+    carrier.detune.setValueAtTime(detuneCents, t);
+    carrier.frequency.exponentialRampToValueAtTime(clamp(fCar * randRange(0.78, 1.16), 50, 1600), t + dur);
 
-    mod.type = 'sine';
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(clamp(fCar * 0.5, 36, 800), t);
+    subGain.gain.setValueAtTime(worldName === 'plasma' ? 0.45 : 0.20, t);
+
+    mod.type = worldName === 'lattice' ? 'triangle' : 'sine';
     mod.frequency.setValueAtTime(fMod, t);
-    mod.frequency.exponentialRampToValueAtTime(clamp(fMod * randRange(0.65, 1.25), 75, 2400), t + dur);
+    mod.frequency.exponentialRampToValueAtTime(clamp(fMod * randRange(0.7, 1.25), 65, 3000), t + dur);
 
-    const modAmtHz = clamp(fCar * (0.25 + fmNorm * 2.2), 15, 1600);
+    const modAmtHz = clamp(fCar * (0.2 + fmNorm * (worldName === 'lattice' ? 3.2 : 2.1)), 12, 2000);
     modGain.gain.setValueAtTime(modAmtHz, t);
     modGain.gain.exponentialRampToValueAtTime(1.0, t + dur);
 
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(clamp(fCar * (1.8 + fmNorm * 2.5), 180, 2800), t);
-    lp.frequency.exponentialRampToValueAtTime(clamp(fCar * 0.85 + 90, 110, 1400), t + dur);
-    lp.Q.setValueAtTime(clamp(0.7 + fmNorm * 1.6, 0.6, 2.5), t);
+    lp.type = worldName === 'lattice' ? 'bandpass' : 'lowpass';
+    lp.frequency.setValueAtTime(clamp(fCar * (1.7 + fmNorm * 2.6), 160, 3600), t);
+    lp.frequency.exponentialRampToValueAtTime(clamp(fCar * 0.8 + 85, 100, 1800), t + dur);
+    lp.Q.setValueAtTime(clamp((worldName === 'lattice' ? 2.2 : 0.8) + fmNorm * 1.6, 0.6, 4.0), t);
 
-    const peak = clamp(randRange(0.06, 0.15) * (0.45 + 0.75 * levelNorm) * boost, 0.008, 0.22);
+    const polyScale = 1 / Math.sqrt(Math.max(1, activeVoices));
+    const peak = clamp(randRange(0.05, 0.14) * (0.45 + 0.75 * levelNorm) * boost * polyScale * 1.35, 0.008, 0.22);
     env.gain.setValueAtTime(0.0001, t);
     env.gain.linearRampToValueAtTime(peak, t + attack);
     env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -223,14 +436,19 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     mod.connect(modGain);
     modGain.connect(carrier.frequency);
     carrier.connect(lp);
+    subOsc.connect(subGain);
+    subGain.connect(lp);
     lp.connect(env);
 
     const cleanup = routeVoice(env, randSigned() * stereoSpread);
 
     carrier.start(t);
+    subOsc.start(t);
     mod.start(t);
-    carrier.stop(t + dur + 0.06);
-    mod.stop(t + dur + 0.06);
+    const stopAt = t + dur + 0.06;
+    carrier.stop(stopAt);
+    subOsc.stop(stopAt);
+    mod.stop(stopAt);
 
     let done = false;
     const finish = () => {
@@ -238,14 +456,21 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       done = true;
       releaseSlot();
       cleanup();
-      try { carrier.disconnect(); mod.disconnect(); modGain.disconnect(); lp.disconnect(); env.disconnect(); } catch (_) {}
+      try {
+        carrier.disconnect();
+        subOsc.disconnect();
+        mod.disconnect();
+        modGain.disconnect();
+        subGain.disconnect();
+        lp.disconnect();
+        env.disconnect();
+      } catch (_) {}
     };
     carrier.onended = finish;
-    setTimeout(finish, (dur + 0.2) * 1000);
+    setTimeout(finish, (dur + 0.22) * 1000);
   }
 
-  // Schicht 2: Strahlungs-/Partikel-Rauschen (weicher Bandpass-Staub ohne schrilles Pfeifen)
-  function spawnIonizationPuff(carHz, decayNorm, stereoSpread, levelNorm, boost = 1.0) {
+  function spawnIonizationPuff(worldName, carHz, decayNorm, stereoSpread, levelNorm, boost = 1.0) {
     if (!acquireSlot()) return;
     const t = audioCtx.currentTime;
     const src = audioCtx.createBufferSource();
@@ -255,17 +480,18 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     const bp = audioCtx.createBiquadFilter();
     const env = audioCtx.createGain();
 
-    const fCenter = clamp(carHz * randRange(1.1, 2.8), 180, 2600);
-    const attack = randRange(0.012, 0.08);
-    const release = clamp(0.14 + decayNorm * 0.95 + randRange(0.04, 0.35), 0.14, 1.5);
+    const fCenter = clamp(carHz * randRange(worldName === 'decay' ? 1.4 : 1.0, 3.2), 180, 3600);
+    const attack = randRange(0.008, worldName === 'plasma' ? 0.14 : 0.07);
+    const release = clamp(0.12 + decayNorm * 1.0 + randRange(0.03, 0.35), 0.12, 1.6);
     const dur = attack + release;
 
     bp.type = 'bandpass';
     bp.frequency.setValueAtTime(fCenter, t);
-    bp.frequency.exponentialRampToValueAtTime(clamp(fCenter * randRange(0.65, 1.35), 140, 2400), t + dur);
-    bp.Q.setValueAtTime(clamp(0.75 + randRange(0.1, 1.1), 0.65, 2.2), t);
+    bp.frequency.exponentialRampToValueAtTime(clamp(fCenter * randRange(0.6, 1.4), 140, 3200), t + dur);
+    bp.Q.setValueAtTime(clamp((worldName === 'decay' ? 1.8 : 0.85) + randRange(0.1, 1.4), 0.65, 3.2), t);
 
-    const peak = clamp(randRange(0.05, 0.13) * (0.45 + 0.75 * levelNorm) * boost, 0.008, 0.20);
+    const polyScale = 1 / Math.sqrt(Math.max(1, activeVoices));
+    const peak = clamp(randRange(0.04, 0.12) * (0.45 + 0.75 * levelNorm) * boost * polyScale * 1.3, 0.008, 0.20);
     env.gain.setValueAtTime(0.0001, t);
     env.gain.linearRampToValueAtTime(peak, t + attack);
     env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -287,34 +513,153 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       try { src.disconnect(); bp.disconnect(); env.disconnect(); } catch (_) {}
     };
     src.onended = finish;
-    setTimeout(finish, (dur + 0.2) * 1000);
+    setTimeout(finish, (dur + 0.22) * 1000);
+  }
+
+  function triggerPulseBurst(params = {}, modAmt = 0.6, boostScale = 1.15) {
+    pauseTimer = 0;
+    pulseEnv = 1.0;
+    const world = resolveWorld(params, worldIndex);
+    worldIndex = world.index;
+    const carHz = numParam(params, ['CAR_HZ', 'car_hz', 'carHz'], 55, 1200, 220);
+    const fmNorm = normParam(params, ['FM_IDX', 'fm_idx', 'fmIdx'], 0.45);
+    const decayNorm = normParam(params, ['DECAY', 'decay'], 0.42);
+    const stereoNorm = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.78);
+    const chaosNorm = normParam(params, ['CHAOS', 'chaos', 'DRIFT', 'drift'], 0.45);
+    const levelNorm = clamp(normParam(params, ['LEVEL', 'level'], 0.72) * (0.75 + 0.4 * modAmt), 0, 1);
+    const spread = clamp(0.55 + stereoNorm * 0.43, 0.25, 0.98);
+
+    const chordSteps = world.name === 'orbitals' ? [1.0, 1.25, 1.5] : [1.0, 1.5];
+    for (const multStep of chordSteps) {
+      spawnOrbitalVoice(world.name, carHz * multStep, fmNorm, decayNorm, spread, levelNorm, chaosNorm, boostScale * 0.92);
+    }
+    spawnIonizationPuff(world.name, carHz * 1.4, decayNorm, spread, levelNorm, boostScale * 0.9);
+  }
+
+  let lastTelemetry = {
+    rms: 0,
+    peak: 0,
+    clipCount: 0,
+    bands: { low: 0.34, mid: 0.33, high: 0.33 },
+    panBalance: 0,
+    eventDensity: 0,
+    updatedAt: 0,
+  };
+
+  function computeTelemetry(nowSec, levelNorm, fluxNorm, fmNorm, stereoNorm, pulseVal) {
+    const voiceLoad = clamp(activeVoices / Math.max(1, maxVoices), 0, 1);
+    const activeFactor = clamp(voiceLoad * 0.75 + pulseVal * 0.45, 0, 1.2);
+    const peak = clamp(levelNorm * activeFactor * 0.85, 0, 1.0);
+    const rms = clamp(peak * (0.42 + 0.22 * activeFactor), 0, 0.95);
+    const highShare = clamp(0.18 + fmNorm * 0.45 + pulseVal * 0.2, 0.05, 0.75);
+    const lowShare = clamp(0.55 - highShare * 0.55, 0.1, 0.7);
+    const midShare = clamp(1.0 - lowShare - highShare, 0.1, 0.75);
+    const panBalance = clamp((stereoNorm - 0.5) * 0.35, -0.5, 0.5);
+    const eventDensity = clamp(fluxNorm * (0.4 + 0.6 * voiceLoad), 0, 1);
+    lastTelemetry = {
+      rms: Number(rms.toFixed(4)),
+      peak: Number(peak.toFixed(4)),
+      clipCount: 0,
+      bands: {
+        low: Number(lowShare.toFixed(3)),
+        mid: Number(midShare.toFixed(3)),
+        high: Number(highShare.toFixed(3)),
+      },
+      panBalance: Number(panBalance.toFixed(3)),
+      eventDensity: Number(eventDensity.toFixed(3)),
+      updatedAt: Number.isFinite(nowSec) ? nowSec : (performance.now() / 1000),
+    };
+    return lastTelemetry;
   }
 
   let lastNow = null;
-  let eventTimer = randRange(0.35, 1.0);
+  let eventTimer = randRange(0.25, 0.85);
   let pauseTimer = 0.0;
 
   return {
-    update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5, params = {} }) {
+    update(payload = {}) {
+      const {
+        now = audioCtx.currentTime,
+        f0 = 110,
+        cv0 = 0,
+        cv1 = 0,
+        cv2 = 0,
+        cv3 = 0,
+        modAmt = 0.5,
+        params = {},
+      } = payload;
+
       const dt = lastNow === null ? 0.05 : clamp(now - lastNow, 0.005, 0.25);
       lastNow = now;
 
-      const { c3, n0, n1, n2, n3, amt } = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
+      const seedRaw = resolveParamValue(params, ['RANDOM_SEED', 'random_seed', 'SEED', 'seed']);
+      if (seedRaw !== undefined && seedRaw !== lastSeedParam) {
+        lastSeedParam = seedRaw;
+        reseed(seedRaw);
+      }
 
-      const fluxNorm = clamp((Number.isFinite(Number(params.FLUX)) ? Number(params.FLUX) / 100 : 0.45) + 0.3 * n0, 0, 1);
-      const carHz = clamp((Number.isFinite(Number(params.CAR_HZ)) ? Number(params.CAR_HZ) : f0 * 2.0) * (0.85 + 0.35 * n1), 65, 1200);
-      const fmNorm = clamp((Number.isFinite(Number(params.FM_IDX)) ? Number(params.FM_IDX) / 100 : 0.40) + 0.3 * n2, 0, 1);
-      const decayNorm = clamp((Number.isFinite(Number(params.DECAY)) ? Number(params.DECAY) / 100 : 0.35) + 0.25 * n3, 0, 1);
-      const spaceNorm = clamp((Number.isFinite(Number(params.SPACE)) ? Number(params.SPACE) / 100 : 0.55) + 0.25 * n3, 0, 1);
-      const stereoNorm = clamp((Number.isFinite(Number(params.STEREO_W)) ? Number(params.STEREO_W) / 100 : 0.70) + 0.2 * Math.abs(c3), 0, 1);
-      const levelNorm = clamp(Number.isFinite(Number(params.LEVEL)) ? Number(params.LEVEL) / 100 : 0.70, 0, 1);
+      const world = resolveWorld(params, worldIndex);
+      worldIndex = world.index;
 
-      pulseEnv = Math.max(0, pulseEnv * Math.exp(-dt * (1.8 + (1.0 - decayNorm) * 4.5)));
+      const brain = extractBrainInfluence(payload, params);
+      const cvin = extractCvinSignal(payload, params);
 
-      dL1.delayTime.setTargetAtTime(0.26 + spaceNorm * 0.52, now, 0.25);
-      dR1.delayTime.setTargetAtTime(0.48 + spaceNorm * 0.74, now, 0.25);
-      dL2.delayTime.setTargetAtTime(0.82 + spaceNorm * 0.98, now, 0.30);
-      dR2.delayTime.setTargetAtTime(1.16 + spaceNorm * 1.28, now, 0.30);
+      if (cvin.gate && !lastCvinGate) {
+        triggerPulseBurst(params, clamp(modAmt + cvin.mag * 0.4, 0.2, 1.5), 1.0 + cvin.mag * 0.35);
+      }
+      lastCvinGate = cvin.gate;
+
+      const effCv0 = clamp(cv0 + cvin.value * 0.45, -1.5, 1.5);
+      const effCv1 = clamp(cv1 + (brain.active ? (brain.energy - 0.5) * 0.5 : 0), -1.5, 1.5);
+      const effCv2 = clamp(cv2 + (brain.active ? (brain.tension - 0.5) * 0.5 : 0), -1.5, 1.5);
+      const effCv3 = clamp(cv3 + (brain.active ? (brain.novelty - 0.5) * 0.5 : 0), -1.5, 1.5);
+
+      const { c3, n0, n1, n2, n3, amt } = shapeCv({
+        now,
+        cv0: effCv0,
+        cv1: effCv1,
+        cv2: effCv2,
+        cv3: effCv3,
+        modAmt: clamp(modAmt + cvin.mag * 0.25 + (brain.active ? brain.energy * 0.15 : 0), 0.1, 1.5),
+      });
+
+      smoother.setTargets({
+        flux: normParam(params, ['FLUX', 'flux'], 0.50),
+        carHz: numParam(params, ['CAR_HZ', 'car_hz', 'carHz'], 55, 1200, f0 * 2.0),
+        fmIdx: normParam(params, ['FM_IDX', 'fm_idx', 'fmIdx'], 0.45),
+        decay: normParam(params, ['DECAY', 'decay'], 0.42),
+        space: normParam(params, ['SPACE', 'space'], 0.58),
+        stereoW: normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.78),
+        level: normParam(params, ['LEVEL', 'level'], 0.72),
+        chaos: normParam(params, ['CHAOS', 'chaos', 'DRIFT', 'drift'], 0.45),
+      });
+      smoother.step(dt, 0.04);
+
+      const chaosNorm = clamp(smoother.get('chaos') + 0.25 * Math.abs(c3) + (brain.active ? brain.novelty * 0.2 : 0), 0, 1);
+      const fluxNorm = clamp(smoother.get('flux') + 0.30 * n0 + chaosNorm * 0.15 * randSigned() + cvin.mag * 0.20 + (brain.active ? (brain.energy - 0.5) * 0.20 : 0), 0, 1);
+      const carHz = clamp(smoother.get('carHz') * (0.82 + 0.38 * n1 + chaosNorm * 0.12 * randSigned()), 55, 1400);
+      const fmNorm = clamp(smoother.get('fmIdx') + 0.30 * n2 + (brain.active ? brain.tension * 0.15 : 0), 0, 1);
+      const decayNorm = clamp(smoother.get('decay') + 0.25 * n3, 0, 1);
+      const spaceNorm = clamp(smoother.get('space') + 0.25 * n3 + (brain.active ? brain.novelty * 0.12 : 0), 0, 1);
+      const stereoNorm = clamp(smoother.get('stereoW') + 0.20 * Math.abs(c3), 0, 1);
+      const levelNorm = clamp(smoother.get('level'), 0, 1);
+
+      pulseEnv = Math.max(0, pulseEnv * Math.exp(-dt * (1.8 + (1.0 - decayNorm) * 4.2)));
+
+      if (shaper) {
+        const driveAmt = world.name === 'plasma' ? clamp(0.35 + fmNorm * 0.45, 0.1, 0.85) : clamp(0.12 + fmNorm * 0.25, 0.05, 0.55);
+        shaper.curve = makeSoftDriveCurve(driveAmt);
+      }
+      const busLevel = levelNorm <= 0.01 ? 0.0 : clamp(Math.pow(levelNorm, 0.72) * 1.65, 0, 0.90);
+      dryBusL.gain.setTargetAtTime(busLevel, now, 0.06);
+      dryBusR.gain.setTargetAtTime(busLevel, now, 0.06);
+      postFilter.frequency.setTargetAtTime(clamp(1200 + levelNorm * 3800 + fmNorm * 1400 + pulseEnv * 2200, 700, 9200), now, 0.10);
+      chorusMix.gain.setTargetAtTime(clamp(0.12 + stereoNorm * 0.26, 0.05, 0.42), now, 0.25);
+
+      dL1.delayTime.setTargetAtTime(0.24 + spaceNorm * 0.54, now, 0.25);
+      dR1.delayTime.setTargetAtTime(0.46 + spaceNorm * 0.76, now, 0.25);
+      dL2.delayTime.setTargetAtTime(0.80 + spaceNorm * 1.00, now, 0.30);
+      dR2.delayTime.setTargetAtTime(1.14 + spaceNorm * 1.30, now, 0.30);
 
       const fb = clamp(0.24 + spaceNorm * 0.34, 0, 0.60);
       fb1L.gain.setTargetAtTime(fb, now, 0.25);
@@ -337,37 +682,60 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
         return;
       }
 
-      // Flussrate steuert die Zerfalls-Dichte, lässt aber immer Raum & Pausen
-      const rateHz = clamp((0.35 + fluxNorm * 3.8) * (0.55 + amt * 0.8), 0.25, 4.8);
+      const rateHz = clamp((0.45 + fluxNorm * 4.4) * (0.55 + amt * 0.85), 0.3, 5.5);
       eventTimer -= dt * rateHz;
       if (eventTimer <= 0) {
         pulseEnv = Math.max(pulseEnv, 0.85);
-        if (nextRand() < 0.62) {
-          spawnDecayCluster(carHz, fmNorm, decayNorm, spread, levelNorm, 0.8 + 0.35 * pulseEnv);
+        const r = nextRand();
+        const voiceCount = world.name === 'orbitals' ? (r < 0.45 ? 2 : 1) : (r < 0.35 ? 2 : 1);
+
+        if (r < (world.name === 'decay' ? 0.45 : 0.65)) {
+          for (let v = 0; v < voiceCount; v++) {
+            spawnOrbitalVoice(world.name, carHz, fmNorm, decayNorm, spread, levelNorm, chaosNorm, 0.82 + 0.32 * pulseEnv);
+          }
         } else {
-          spawnIonizationPuff(carHz, decayNorm, spread, levelNorm, 0.8 + 0.35 * pulseEnv);
+          spawnIonizationPuff(world.name, carHz, decayNorm, spread, levelNorm, 0.82 + 0.32 * pulseEnv);
+          if (world.name === 'decay' && nextRand() < 0.55) {
+            spawnOrbitalVoice(world.name, carHz * 1.5, fmNorm, decayNorm * 0.6, spread, levelNorm, chaosNorm, 0.75);
+          }
         }
-        // Gelegentliche kurze Ruhephase, damit Zerfallsketten atmen können
-        if (nextRand() < 0.20) {
-          pauseTimer = randRange(0.45, 1.4);
+
+        const pauseProb = clamp(0.18 - chaosNorm * 0.10, 0.05, 0.22);
+        if (nextRand() < pauseProb) {
+          pauseTimer = randRange(0.30, 1.05);
         }
-        eventTimer = randRange(0.55, 1.65);
+        eventTimer = randRange(0.45, 1.45);
       }
+      const telemetry = computeTelemetry(now, levelNorm, fluxNorm, fmNorm, stereoNorm, pulseEnv);
+      return { telemetry };
     },
 
-    onGate({ params = {}, modAmt = 0.6 }) {
-      pauseTimer = 0;
-      pulseEnv = 1.0;
-      const carHz = clamp(Number(params.CAR_HZ) || 220, 65, 1200);
-      const fmNorm = clamp((Number(params.FM_IDX) || 40) / 100, 0, 1);
-      const decayNorm = clamp((Number(params.DECAY) || 35) / 100, 0, 1);
-      const stereoNorm = clamp((Number(params.STEREO_W) || 70) / 100, 0, 1);
-      const levelNorm = clamp(((Number(params.LEVEL) || 70) / 100) * (0.75 + 0.4 * (modAmt || 0.5)), 0, 1);
-      const spread = clamp(0.5 + stereoNorm * 0.48, 0.25, 0.98);
 
-      spawnDecayCluster(carHz, fmNorm, decayNorm, spread, levelNorm, 1.15);
-      if (nextRand() < 0.55) {
-        spawnIonizationPuff(carHz * 1.35, decayNorm, spread, levelNorm, 1.0);
+    onGate(payload = {}) {
+      triggerPulseBurst(payload.params || {}, payload.modAmt ?? 0.6, 1.15);
+    },
+
+    getTelemetry() {
+      return {
+        engine: 'atomic',
+        analysis: {
+          rms: Number(analysisRms.toFixed(4)),
+          peak: Number(analysisPeak.toFixed(4)),
+        },
+        cvOut: Number(clamp(analysisRms * 1.6 - 0.3, -1, 1).toFixed(4)),
+        gateOut: analysisPeak > 0.30 ? 1 : 0,
+      };
+    },
+    onAction(actionKey, payload = {}) {
+      if (actionKey === 'PULSE_TRG' || actionKey === 'DECAY_TRG' || actionKey === 'SYNC_TRG') {
+        triggerPulseBurst(payload.params || {}, payload.modAmt ?? 0.65, 1.25);
+      } else if (actionKey === 'WORLD_NEXT') {
+        worldIndex = (worldIndex + 1) % WORLDS.length;
+        triggerPulseBurst({ ...(payload.params || {}), WORLD: worldIndex }, payload.modAmt ?? 0.65, 1.15);
+      } else if (actionKey === 'RANDOMIZE') {
+        reseed(Date.now() + nextRand() * 100000);
+        worldIndex = Math.floor(nextRand() * WORLDS.length);
+        triggerPulseBurst({ ...(payload.params || {}), WORLD: worldIndex }, payload.modAmt ?? 0.75, 1.2);
       }
     },
 
@@ -377,17 +745,19 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       }
       const nodes = [
         dryBusL, dryBusR, panL, panR,
+        shaper, postFilter,
+        chorusL, chorusR, chorusDepthL, chorusDepthR, chorusMix,
         dL1, dR1, dL2, dR2,
         modGainL, modGainR,
         fbLpL, fbLpR,
         fb1L, fb1R, fb2L, fb2R, wetL, wetR,
-        wetPanL, wetPanR, masterGain
+        wetPanL, wetPanR, compressor, masterGain,
       ];
       for (const n of nodes) {
         if (n) {
           try { n.disconnect(); } catch (_) {}
         }
       }
-    }
+    },
   };
 }

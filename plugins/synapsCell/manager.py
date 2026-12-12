@@ -33,6 +33,8 @@ class SynapsCellManager:
             cell = self.cells[nid_str]
             row = t_by_id.get(nid_str)
             if row is not None:
+                if row.get("engine"):
+                    cell.engine = str(row.get("engine")).strip().lower()
                 if isinstance(cell, SynapsEspCell):
                     cell.last_rms = float(row.get("out_rms", cell.last_rms))
                     cell.last_saturation = float(row.get("saturation", cell.last_saturation))

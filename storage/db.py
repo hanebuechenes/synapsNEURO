@@ -1,3 +1,4 @@
+from collections import deque
 import json
 import sqlite3
 from pathlib import Path
@@ -10,6 +11,15 @@ class SimDatabase:
         self.path = Path(db_path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._telem_queue: deque[tuple[float, float, str, float, str]] = deque(maxlen=8192)
+        self._telem_cv = threading.Condition()
+        self._telem_stop = False
+        self._telem_thread = threading.Thread(
+            target=self._flush_loop,
+            daemon=True,
+            name="synaps-neuro-db-flush",
+        )
+        self._telem_thread.start()
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -45,15 +55,46 @@ class SimDatabase:
             conn.commit()
 
     def log_telemetry(self, sim_time: float, phase: str, mean_energy: float, payload: dict) -> None:
-        with self._lock, self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO telemetry (created_at, sim_time, phase, mean_energy, payload_json)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (time.time(), sim_time, phase, mean_energy, json.dumps(payload)),
-            )
-            conn.commit()
+        item = (time.time(), sim_time, phase, mean_energy, json.dumps(payload, separators=(",", ":")))
+        with self._telem_cv:
+            self._telem_queue.append(item)
+            if len(self._telem_queue) >= 16:
+                self._telem_cv.notify()
+
+    def flush_telemetry(self, max_batch: int = 128) -> int:
+        written = 0
+        while True:
+            batch: list[tuple[float, float, str, float, str]] = []
+            with self._telem_cv:
+                while self._telem_queue and len(batch) < max_batch:
+                    batch.append(self._telem_queue.popleft())
+            if not batch:
+                break
+            with self._lock, self._connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT INTO telemetry (created_at, sim_time, phase, mean_energy, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    batch,
+                )
+                conn.commit()
+            written += len(batch)
+            if len(batch) < max_batch:
+                break
+        return written
+
+    def _flush_loop(self) -> None:
+        while True:
+            with self._telem_cv:
+                if self._telem_stop and not self._telem_queue:
+                    break
+                if len(self._telem_queue) < 16:
+                    self._telem_cv.wait(timeout=0.5)
+            try:
+                self.flush_telemetry(max_batch=128)
+            except Exception:
+                time.sleep(0.1)
 
     def save_snapshot(self, sim_time: float, label: str, state: dict) -> int:
         with self._lock, self._connect() as conn:

@@ -48,7 +48,7 @@ class NeuronNode:
         self.gate_in: list[float] = [0.0, 0.0]
         self.cv_out: list[float] = [0.0, 0.0, 0.0, 0.0]
         self.gate_out: int = 0
-        self.energy: float = 0.0
+        self.energy: float = sum(abs(v) for v in self.state) / max(1, len(self.state))
         self._elapsed: float = 0.0
         self._gate_hold: int = 0
 
@@ -97,12 +97,22 @@ class NeuronNode:
             self.slow_trace[i] = (1.0 - slow_alpha) * self.slow_trace[i] + slow_alpha * next_state[i]
 
         mean_abs = sum(abs(v) for v in next_state) / max(1, n)
-        self.energy = mean_abs
 
         # Homöostatischer Regler: bremst ab, sobald Energie über target_energy steigt
         err = cfg.target_energy - mean_abs
         homeo = max(-1.5, min(1.5, err * 4.0))
-        over_damp = max(0.0, (mean_abs - cfg.target_energy) * 0.04) if mean_abs > cfg.target_energy else 0.0
+        over_damp = max(0.0, (mean_abs - cfg.target_energy) * 0.06) if mean_abs > cfg.target_energy else 0.0
+
+        # Direkte Dämpfung auf next_state & slow_trace bei Übersteuerung, damit Energie nicht auf 1.0 festklebt
+        if mean_abs > max(0.15, cfg.target_energy + 0.08):
+            excess = mean_abs - (cfg.target_energy + 0.08)
+            damp_factor = max(0.72, 1.0 - min(0.28, excess * 0.45 * step_scale))
+            for i in range(n):
+                next_state[i] *= damp_factor
+                self.slow_trace[i] *= max(0.85, 1.0 - min(0.15, excess * 0.25 * step_scale))
+            mean_abs = sum(abs(v) for v in next_state) / max(1, n)
+
+        self.energy = mean_abs
 
         lr = cfg.plasticity_rate * step_scale
         decay = (cfg.weight_decay + over_damp) * step_scale
@@ -128,10 +138,10 @@ class NeuronNode:
         in3 = self.cv_in[3] if len(self.cv_in) > 3 else 0.0
         seed_phase = (self.cfg.seed % 97) * 0.13
         raw_cvs = [
-            _tanh(sum(self.state[0:q]) / q * 3.4 + in0 * 0.85 + 0.55 * math.sin(0.75 * self._elapsed + seed_phase)),
-            _tanh(sum(self.state[q : 2 * q]) / q * 3.4 + in1 * 0.85 + 0.55 * math.cos(0.52 * self._elapsed + seed_phase * 1.7)),
-            _tanh((sum(self.state[2 * q : 3 * q]) / q * 2.4) + (slow_q * 2.6) + in2 * 0.85 + 0.45 * math.sin(0.31 * self._elapsed + seed_phase * 2.3)),
-            _tanh((mean_abs - cfg.target_energy) * 5.5 + in3 * 0.85 + 0.65 * math.sin(0.43 * self._elapsed + 1.1 + seed_phase)),
+            _tanh(sum(self.state[0:q]) / q * 2.1 + in0 * 0.55 + 0.42 * math.sin(0.75 * self._elapsed + seed_phase)),
+            _tanh(sum(self.state[q : 2 * q]) / q * 2.1 + in1 * 0.55 + 0.42 * math.cos(0.52 * self._elapsed + seed_phase * 1.7)),
+            _tanh((sum(self.state[2 * q : 3 * q]) / q * 1.65) + (slow_q * 1.75) + in2 * 0.55 + 0.35 * math.sin(0.31 * self._elapsed + seed_phase * 2.3)),
+            _tanh((mean_abs - cfg.target_energy) * 3.6 + in3 * 0.55 + 0.45 * math.sin(0.43 * self._elapsed + 1.1 + seed_phase)),
         ]
         s = max(0.18, min(0.85, cfg.cv_smooth * step_scale))
         for k in range(4):

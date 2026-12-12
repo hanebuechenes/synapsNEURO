@@ -64,15 +64,17 @@ class SynapsSimRunner:
         self.brain_bridge = SynapsBrainBridge(ws_host="127.0.0.1", ws_port=8765, slew_alpha=0.25)
         self.brain_bridge.start()
         self._last_brain_telemetry_ts = 0.0
+        self._node_engine_params: dict[str, dict[str, dict[str, float]]] = {}
         # --- SYNAPS_CELL_MANAGER_HOOK ---
         self.cell_manager = SynapsCellManager()
         self.cell_manager.register_default_cells()
         self._last_log_sim_time = -999.0
         self._last_coord_info: dict = {"phase": "ruhig", "macro_mod": 0.0, "mean_energy": 0.0}
-        self._macro_override: float | None = None
+        self._macro_override: float | None = 0.0
         self._node_counter = 0
         self._mod_counter = 0
         self._node_engines: dict[str, str] = {}
+        self.cable_control_mode: str = "hybrid"  # "local" | "hybrid" | "brain"
         self._bio_states: dict[str, BioState] = {}
         self._modulators: dict[str, Modulator] = {}
         self._pi_instances: dict[str, object] = {}
@@ -91,17 +93,44 @@ class SynapsSimRunner:
                 "water", "air", "subterranea", "jungle", "glacier", "tibetan_bowls",
                 "mycelium", "biorhythm", "botanica", "biolumineszenz", "tectonic",
                 "magma", "mechanica", "electronic", "atomic", "aether", "solaris",
-                "spacedrone", "cantor_gitter"
+                "spacedrone", "cantor_gitter", "techno_drum"
             ],
         }
         self._bio_mutations: list[dict] = []
         self._engine_mutation_enabled: bool = True
+        self._mixer_state: dict = {
+            "enabled": False,
+            "vol": 0.68,
+            "boost": 1.25,
+            "baseHz": 110,
+            "cvMod": 1.0,
+            "autoNorm": True,
+            "channels": {},
+        }
         self._rng = random.Random()
 
         self._ensure_pi_modules()
 
         if not self._load_saved_state():
             self._build_default_patch()
+            if isinstance(node_params, dict):
+                store = getattr(self, "_nep_store", None)
+                if store is None:
+                    store = {}
+                    self._nep_store = store
+                for nid, eng_map in node_params.items():
+                    if not isinstance(eng_map, dict):
+                        continue
+                    cur_nid = store.setdefault(str(nid), {})
+                    for eng, pmap in eng_map.items():
+                        if not isinstance(pmap, dict):
+                            continue
+                        cur_eng = cur_nid.setdefault(str(eng), {})
+                        for k, v in pmap.items():
+                            try:
+                                cur_eng[str(k)] = float(v)
+                            except (TypeError, ValueError):
+                                pass
             self._save_state_unlocked()
 
         self._sync_pi_instances_unlocked()
@@ -322,8 +351,7 @@ class PiModule:
         if "europi" in r or "synapspi" in r or "pi" in r:
             pi_mods = [m["id"] for m in self.list_pi_modules()] or ["bio_lfo_bank"]
             return pi_mods[idx % len(pi_mods)]
-        engines = ["water", "cantor_gitter", "mycelium", "biorhythm", "air", "aether", "spacedrone"]
-        return engines[idx % len(engines)]
+        return "air"
 
     def _next_node_id(self, role: str = "synapsESP") -> str:
         r = (role or "").lower()
@@ -336,11 +364,13 @@ class PiModule:
 
     def _init_bio_state(self, nid: str, role: str, generation: int = 1) -> BioState:
         colonies = ["hypha_a", "hypha_b", "spore_bank"]
+        cfg = getattr(self, "_bio_config", {}) if isinstance(getattr(self, "_bio_config", {}), dict) else {}
+        max_life = float(cfg.get("default_max_lifespan_sec", 150.0))
         return BioState(
             colony=colonies[self._node_counter % len(colonies)],
             generation=generation,
             age_sec=0.0,
-            max_lifespan_sec=self._rng.uniform(95.0, 220.0),
+            max_lifespan_sec=max_life,
             viability=1.0,
             growth_rate=self._rng.uniform(0.02, 0.08),
         )
@@ -432,6 +462,19 @@ class PiModule:
             existing_pairs.add(key)
             return True
         return False
+
+    def get_cable_control_mode(self) -> str:
+        mode = str(getattr(self, "cable_control_mode", "hybrid") or "hybrid").strip().lower()
+        return mode if mode in {"local", "hybrid", "brain"} else "hybrid"
+
+    def set_cable_control_mode(self, mode: str) -> str:
+        m = str(mode or "hybrid").strip().lower()
+        if m not in {"local", "hybrid", "brain"}:
+            raise ValueError(f"Ungültiger Patch-Modus: {mode}")
+        with self._lock:
+            self.cable_control_mode = m
+            self._save_state_unlocked()
+        return self.cable_control_mode
 
     def auto_patch(
         self,
@@ -704,16 +747,17 @@ class PiModule:
 
             else:
                 mode = "random_mesh"
-                target_count = max(2, int(round(len(node_ids) * 2.0 * mult)))
+                pair_bonus = 4 if len(node_ids) == 2 else 2
+                target_count = max(4 if len(node_ids) == 2 else 2, int(round(len(node_ids) * pair_bonus * mult)))
                 attempts = 0
-                while added < target_count and attempts < target_count * 8:
+                while added < target_count and attempts < target_count * 12:
                     attempts += 1
                     src = self._rng.choice(node_ids)
                     dst = self._rng.choice(node_ids)
-                    if src == dst and self._rng.random() < 0.7:
+                    if src == dst and self._rng.random() < 0.8:
                         continue
                     src_p, dst_p = self._pick_ports_for_pair(src, dst)
-                    gain = self._rng.uniform(-0.9, 0.9)
+                    gain = self._rng.uniform(-0.85, 0.85)
                     delay = self._rng.randint(1, 8)
                     if self._try_append_cable(existing_pairs, src, src_p, dst, dst_p, gain, delay):
                         added += 1
@@ -721,6 +765,7 @@ class PiModule:
             self._save_state_unlocked()
             return {
                 "method": mode,
+                "control_mode": self.get_cable_control_mode(),
                 "added": added,
                 "total_cables": len(self.net.cables),
             }
@@ -862,6 +907,35 @@ class PiModule:
             elif m.target_type == "clock_bpm":
                 self.clock.bpm = round(max(45.0, min(220.0, self.clock.bpm + val * 0.6)), 1)
 
+    def update_mixer_state(self, patch: dict) -> dict:
+        with self._lock:
+            st = getattr(self, "_mixer_state", None)
+            if not isinstance(st, dict):
+                st = {}
+                self._mixer_state = st
+            if "enabled" in patch:
+                st["enabled"] = bool(patch["enabled"])
+            if "vol" in patch:
+                st["vol"] = max(0.0, min(1.0, float(patch["vol"])))
+            if "boost" in patch:
+                st["boost"] = max(0.5, min(3.0, float(patch["boost"])))
+            if "baseHz" in patch:
+                st["baseHz"] = max(35.0, min(880.0, float(patch["baseHz"])))
+            if "cvMod" in patch:
+                st["cvMod"] = max(0.0, min(2.5, float(patch["cvMod"])))
+            if "autoNorm" in patch:
+                st["autoNorm"] = bool(patch["autoNorm"])
+            if isinstance(patch.get("channels"), dict):
+                ch_map = st.setdefault("channels", {})
+                for nid, ch_val in patch["channels"].items():
+                    if isinstance(ch_val, dict):
+                        ch_map[str(nid)] = {
+                            "level": max(0.0, min(1.5, float(ch_val.get("level", 0.7)))),
+                            "mute": bool(ch_val.get("mute", False)),
+                        }
+            self._save_state_unlocked()
+            return dict(st)
+
     def _get_bio_config_unlocked(self) -> dict:
         cfg = dict(getattr(self, "_bio_config", {}))
         cfg["engine_mutation_enabled"] = bool(cfg.get("engine_mutation_enabled", True))
@@ -946,79 +1020,37 @@ class PiModule:
             drift_r = float(cfg.get("drift_rate", 0.004))
             min_vit = float(cfg.get("min_viability", 0.08))
 
-            # Energie & Lebensfähigkeit
+            # Energie & Lebensfähigkeit (sanfte Anpassung von target_energy an die Netzenergie)
             energy_delta = abs(node.energy - node.cfg.target_energy)
-            viability_step = (gain_r if energy_delta < tol else -loss_r) * dt
-            bio.viability = max(0.01, min(1.0, bio.viability + viability_step))
+            if energy_delta >= tol and drift_r > 0:
+                adapt_step = max(-0.05, min(0.05, (node.energy - node.cfg.target_energy) * min(1.0, drift_r * 12.0 * dt)))
+                node.cfg.target_energy = max(0.08, min(0.85, node.cfg.target_energy + adapt_step))
+                energy_delta = abs(node.energy - node.cfg.target_energy)
+
+            viability_step = (gain_r if energy_delta <= tol * 1.15 else -loss_r * 0.5) * dt
+            floor_vit = max(0.05, min(0.5, min_vit * 0.6))
+            bio.viability = max(floor_vit, min(1.0, bio.viability + viability_step))
 
             # Subtile Parameter-Drift wie biologisches Wachstum/Anpassung
             if drift_r > 0 and self._rng.random() < (0.04 * dt * 20.0):
                 drift = self._rng.gauss(0.0, drift_r * bio.viability)
                 node.cfg.target_energy = max(0.08, min(0.85, node.cfg.target_energy + drift))
 
-            # Absterben & frischer Spross (nur wenn mind. 2 Knoten existieren)
-            if len(self.net.nodes) >= 2 and (bio.age_sec >= bio.max_lifespan_sec or bio.viability <= min_vit):
-                old_role = node.role
-                old_engine = self._node_engines.get(nid, self._default_engine_for_role(old_role))
-                gen = bio.generation + 1
-                reason = "age" if bio.age_sec >= bio.max_lifespan_sec else "viability"
-                new_engine = self._pick_mutated_engine_unlocked(nid, old_engine)
-
-                self.net.remove_node(nid)
-                self._bio_states.pop(nid, None)
-                self._pi_instances.pop(nid, None)
-
-                new_nid = self._next_node_id(role=old_role)
-                new_seed = (node.cfg.seed + gen * 17 + self._rng.randint(1, 99)) % 9999
-                new_cfg = NodeConfig(
-                    units=node.cfg.units,
-                    leak=max(0.05, min(0.8, node.cfg.leak + self._rng.uniform(-0.04, 0.04))),
-                    plasticity_rate=node.cfg.plasticity_rate,
-                    target_energy=max(0.1, min(0.8, node.cfg.target_energy + self._rng.uniform(-0.06, 0.06))),
-                    weight_decay=node.cfg.weight_decay,
-                    seed=new_seed,
-                )
-                self.net.add_node(NeuronNode(new_nid, role=old_role, config=new_cfg))
-                self._node_engines[new_nid] = new_engine
-                self._bio_states[new_nid] = self._init_bio_state(new_nid, old_role, generation=gen)
-                self._bio_mutations.insert(0, {
-                    "sim_time": round(float(getattr(self.clock, "sim_time", 0.0)), 1),
-                    "old_node": nid,
-                    "new_node": new_nid,
-                    "role": old_role,
-                    "generation": gen,
-                    "reason": reason,
-                    "old_engine": old_engine,
-                    "new_engine": new_engine,
-                    "changed": new_engine != old_engine,
-                })
-                self._bio_mutations = self._bio_mutations[:20]
-                self._bio_mutations.insert(0, {
-                    "sim_time": round(float(getattr(self.clock, "sim_time", 0.0)), 1),
-                    "old_node": nid,
-                    "new_node": new_nid,
-                    "role": old_role,
-                    "generation": gen,
-                    "reason": reason,
-                    "old_engine": old_engine,
-                    "new_engine": new_engine,
-                    "changed": new_engine != old_engine,
-                })
-                self._bio_mutations = self._bio_mutations[:15]
-
-                surviving = list(self.net.nodes.keys())
-                if len(surviving) >= 2:
-                    peer = self._rng.choice([x for x in surviving if x != new_nid])
-                    src_p, dst_p = self._pick_ports_for_pair(peer, new_nid)
-                    self.net.add_cable(PatchCable(peer, src_p, new_nid, dst_p, gain=self._rng.uniform(0.35, 0.8), delay_steps=self._rng.randint(1, 5)))
-
-                self._sync_pi_instances_unlocked()
-                break
+            # Lebensalter & Viabilität nur noch erfassen; Engine-Mutationen & Struktur übernimmt synapsBRAIN
+            bio.age_sec = max(0.0, float(bio.age_sec))
 
     def _step_reservoir_unlocked(self, dt: float) -> None:
         # Reservoir-Mod: glättet eingehende CV-Signale als langsamen Speicher/Puffer und gibt gedämpfte CVs ab
         alpha = max(0.02, min(0.6, 1.0 - pow(0.35, max(0.01, dt) * 6.0)))
+        nep_store = getattr(self, "_nep_store", {})
         for nid, node in self.net.nodes.items():
+            cur_eng_name = self._node_engines.get(nid, self._default_engine_for_role(node.role))
+            ep_map = (nep_store.get(str(nid)) or {}).get(str(cur_eng_name)) or {}
+            for p_key, p_val in ep_map.items():
+                try:
+                    param_values[f"engine_param:{nid}:{p_key}"] = float(p_val)
+                except (TypeError, ValueError):
+                    pass
             if not self._is_reservoir_node(nid):
                 continue
             for i in range(4):
@@ -1095,6 +1127,11 @@ class PiModule:
                     }
                     for m in self._modulators.values()
                 ],
+                "bio_config": dict(getattr(self, "_bio_config", {}) or {}),
+                "bio_mutations": list(getattr(self, "_bio_mutations", []) or [])[:20],
+                "cable_control_mode": getattr(self, "cable_control_mode", "hybrid"),
+                "nep_store": getattr(self, "_nep_store", {}) or {},
+                "mixer_state": dict(getattr(self, "_mixer_state", {}) or {}),
             }
             tmp = self.state_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -1173,6 +1210,18 @@ class PiModule:
 
             self._node_counter = max(int(data.get("node_counter", len(nodes_data))), len(nodes_data))
             self._mod_counter = max(int(data.get("mod_counter", len(self._modulators))), len(self._modulators))
+            if isinstance(data.get("bio_config"), dict):
+                self._bio_config.update(data["bio_config"])
+                self._bio_config["engine_mutation_enabled"] = bool(self._bio_config.get("engine_mutation_enabled", True))
+                self._engine_mutation_enabled = bool(self._bio_config["engine_mutation_enabled"])
+            if isinstance(data.get("bio_mutations"), list):
+                self._bio_mutations = list(data["bio_mutations"])[:20]
+            if isinstance(data.get("cable_control_mode"), str) and data["cable_control_mode"].strip():
+                self.cable_control_mode = data["cable_control_mode"].strip()
+            if isinstance(data.get("nep_store"), dict):
+                self._nep_store = data["nep_store"]
+            if isinstance(data.get("mixer_state"), dict):
+                self._mixer_state.update(data["mixer_state"])
             return True
         except Exception as err:
             print(f"[synapsNeuro] Warnung beim Laden von {self.state_path}: {err}")
@@ -1235,6 +1284,33 @@ class PiModule:
             self._save_state_unlocked()
 
         return created
+
+    def set_node_age(
+        self,
+        node_id: str | None = None,
+        age_sec: float | None = None,
+        delta_sec: float | None = None,
+    ) -> dict[str, float]:
+        with self._lock:
+            targets = list(self.net.nodes.keys()) if (node_id is None or node_id == "all") else ([node_id] if node_id in self.net.nodes else [])
+            updated: dict[str, float] = {}
+            for nid in targets:
+                n = self.net.nodes.get(nid)
+                if not n:
+                    continue
+                bio = self._bio_states.setdefault(nid, self._init_bio_state(nid, n.role))
+                cur = float(getattr(bio, "age_sec", 0.0) or 0.0)
+                if age_sec is not None:
+                    nxt = float(age_sec)
+                elif delta_sec is not None:
+                    nxt = cur + float(delta_sec)
+                else:
+                    nxt = cur
+                bio.age_sec = max(0.0, nxt)
+                updated[nid] = round(bio.age_sec, 2)
+            if updated:
+                self._save_state_unlocked()
+            return updated
 
     def set_node_engine(self, node_id: str, engine: str) -> bool:
         with self._lock:
@@ -1309,10 +1385,6 @@ class PiModule:
             t0 = time.monotonic()
             with self._lock:
                 clk = self.clock.advance(period)
-                cinfo = self.coord.update(clk["sim_time"], clk["dt"], self.net)
-            if self._macro_override is not None:
-                self.coord.macro_mod = float(self._macro_override)
-                cinfo["macro_mod"] = float(self._macro_override)
             self._step_modulators_unlocked(clk["dt"])
             self._step_pi_modules_unlocked(clk["dt"], clk["tick"])
             self._step_reservoir_unlocked(clk["dt"])
@@ -1332,10 +1404,11 @@ class PiModule:
                     _c.gain = _g
                     _c.last_signal = 0.0
                 self._step_biology_unlocked(clk["dt"])
-                cinfo = self.coord.update(clk["sim_time"], clk["dt"], self.net)
-                if self._macro_override is not None:
-                    self.coord.macro_mod = float(self._macro_override)
-                    cinfo["macro_mod"] = float(self._macro_override)
+                with self._lock:
+                    cinfo = self.coord.update(clk["sim_time"], clk["dt"], self.net)
+                    if self._macro_override is not None:
+                        self.coord.macro_mod = float(self._macro_override)
+                        cinfo["macro_mod"] = float(self._macro_override)
                 self._last_coord_info = cinfo
                 self.tick_brain_bridge()
 
@@ -1370,6 +1443,7 @@ class PiModule:
                     "colony": bio.colony,
                     "generation": bio.generation,
                     "age_sec": round(bio.age_sec, 1),
+                    "max_lifespan_sec": round(bio.max_lifespan_sec, 1),
                     "viability": round(bio.viability, 2),
                 },
             }
@@ -1421,13 +1495,17 @@ class PiModule:
                 "macro_mod": self._last_coord_info.get("macro_mod", 0.0),
                 "mean_energy": self._last_coord_info.get("mean_energy", 0.0),
                 "engine_mutation_enabled": bool(self._get_bio_config_unlocked().get("engine_mutation_enabled", True)),
+                "cable_control_mode": self.get_cable_control_mode(),
                 "bio_config": self._get_bio_config_unlocked(),
                 "bio_mutations": list(getattr(self, "_bio_mutations", [])),
                 "nodes": self._serialize_nodes(),
                 "cables": self._serialize_cables(),
                 "modulators": self._serialize_modulators(),
                 "pi_modules": self.list_pi_modules(),
+                "node_engine_params": dict(getattr(self, "_nep_store", {})),
                 "brain": self.brain_bridge.get_control_snapshot() if hasattr(self, "brain_bridge") else {},
+                "brain_ui_vars": dict(getattr(self, "_brain_ui_vars", {}) or {}),
+                "mixer_state": dict(getattr(self, "_mixer_state", {}) or {}),
             }
 
     def apply_control(
@@ -1438,6 +1516,7 @@ class PiModule:
         plasticity_rate: float | None = None,
         target_energy: float | None = None,
         weight_decay: float | None = None,
+        node_params: dict[str, dict[str, dict[str, float]]] | None = None,
     ) -> None:
         with self._lock:
             if bpm is not None:
@@ -1457,17 +1536,54 @@ class PiModule:
 
     def trigger_kick(self) -> None:
         with self._lock:
-            for node in self.net.nodes.values():
-                node.inject_impulse(strength=0.65)
+            for idx, node in enumerate(self.net.nodes.values()):
+                # Bei starker Sättigung (>0.82) zuerst leicht entlasten, damit ein Impuls überhaupt Hub hat
+                if getattr(node, "energy", 0.0) > 0.82:
+                    for i in range(len(node.state)):
+                        node.state[i] *= 0.45
+                        node.slow_trace[i] *= 0.55
+                node.inject_impulse(strength=0.95)
+                for i in range(len(node.state)):
+                    phase_wave = 0.35 * ((1 if ((i + idx) % 2 == 0) else -1))
+                    node.state[i] = max(-0.95, min(0.95, node.state[i] + phase_wave))
+                node.energy = sum(abs(v) for v in node.state) / max(1, len(node.state))
+            if hasattr(self, "coord") and getattr(self, "_macro_override", None) is None:
+                cur_m = float(getattr(self.coord, "macro_mod", 0.0) or 0.0)
+                self.coord.macro_mod = max(-1.0, min(1.0, cur_m + 0.12))
+            self._save_state_unlocked()
 
+
+    def ingest_browser_audio_telemetry(self, payload: dict) -> None:
+        if not isinstance(payload, dict):
+            return
+        now_m = time.monotonic()
+        copy_pay = dict(payload)
+        copy_pay["_recv_mono"] = now_m
+        with self._lock:
+            self._browser_audio_telemetry = copy_pay
 
     # --- SYNAPS_BRAIN_BRIDGE_HOOK ---
     def _collect_brain_telemetry(self) -> tuple[dict, list[dict], dict[str, float], dict]:
         node_local: list[dict] = []
         edge_weights: dict[str, float] = {}
+        first_node = next(iter(self.net.nodes.values()), None)
+        active_engines = sorted({
+            self._node_engines.get(nid, self._default_engine_for_role(n.role))
+            for nid, n in self.net.nodes.items()
+        })
         param_values: dict[str, float] = {
             "bpm": float(getattr(self.clock, "bpm", 120.0)),
+            "time_scale": float(getattr(self.clock, "time_scale", 1.0)),
+            "target_energy": float(getattr(first_node.cfg, "target_energy", 0.32)) if first_node else 0.32,
+            "weight_decay": float(getattr(first_node.cfg, "weight_decay", 0.0035)) if first_node else 0.0035,
+            "macro_mod": float(self._last_coord_info.get("macro_mod", 0.0)),
+            "active_engine_count": float(len(active_engines)),
         }
+        for nid, n in self.net.nodes.items():
+            eng = self._node_engines.get(nid, self._default_engine_for_role(n.role))
+            param_values[f"{nid}.energy"] = round(float(getattr(n, "energy", 0.0)), 4)
+            param_values[f"{nid}.target_energy"] = round(float(getattr(n.cfg, "target_energy", 0.32)), 4)
+            param_values[f"{nid}.engine_hash"] = float(abs(hash(eng)) % 10000)
         rms_acc = 0.0
         peak_val = 0.0
         count = 0
@@ -1484,8 +1600,10 @@ class PiModule:
             peak_val = max(peak_val, min(1.0, max_abs))
             count += 1
 
+            eng_name = str(self._node_engines.get(nid, self._default_engine_for_role(n.role)))
             node_local.append({
                 "node_id": str(nid),
+                "engine": eng_name,
                 "out_rms": round(min(1.0, energy), 4),
                 "saturation": round(sat, 4),
                 "activity": round(min(1.0, energy * 1.5), 4),
@@ -1498,15 +1616,183 @@ class PiModule:
                         edge_weights[f"{nid}:{r_idx}->{c_idx}"] = round(float(w), 4)
 
         avg_rms = min(1.0, rms_acc / max(1, count))
+        browser_tel = getattr(self, "_browser_audio_telemetry", None) or {}
+        tel_fresh = isinstance(browser_tel, dict) and ((time.monotonic() - float(browser_tel.get("_recv_mono", 0.0))) < 5.0)
+        b_master = browser_tel.get("master") if (tel_fresh and isinstance(browser_tel.get("master"), dict)) else {}
+        b_engines = browser_tel.get("engines") if (tel_fresh and isinstance(browser_tel.get("engines"), dict)) else {}
+
+        if b_engines:
+            for item in node_local:
+                nid_s = str(item.get("node_id", ""))
+                et = b_engines.get(nid_s)
+                if isinstance(et, dict):
+                    e_rms = float(et.get("rms", item.get("out_rms", 0.0)) or 0.0)
+                    e_peak = float(et.get("peak", 0.0) or 0.0)
+                    e_clips = int(et.get("clipCount", 0) or 0)
+                    e_bands = et.get("bands") if isinstance(et.get("bands"), dict) else {}
+                    item["audio_rms"] = round(min(1.5, max(0.0, e_rms)), 4)
+                    item["audio_peak"] = round(min(1.5, max(0.0, e_peak)), 4)
+                    item["audio_clips"] = e_clips
+                    item["audio_pan"] = round(float(et.get("panBalance", 0.0) or 0.0), 3)
+                    item["audio_density"] = round(float(et.get("eventDensity", 0.0) or 0.0), 3)
+                    item["bands"] = {
+                        "low": round(float(e_bands.get("low", 0.33) or 0.33), 3),
+                        "mid": round(float(e_bands.get("mid", 0.34) or 0.34), 3),
+                        "high": round(float(e_bands.get("high", 0.33) or 0.33), 3),
+                    }
+                    item["out_rms"] = round(min(1.0, max(float(item.get("out_rms", 0.0)), e_rms)), 4)
+                    if e_clips > 0 or e_peak >= 0.9:
+                        item["saturation"] = round(min(1.0, max(float(item.get("saturation", 0.0)), e_peak)), 4)
+
+        m_rms = float(b_master.get("rms", avg_rms)) if b_master else avg_rms
+        m_peak = float(b_master.get("peak", peak_val)) if b_master else peak_val
+        m_clips = int(b_master.get("clipCount", 0)) if b_master else 0
+        m_dyn = float(b_master.get("dynamicRange", 0.0)) if b_master else 0.0
+        m_bal = float(b_master.get("stereoBalance", 0.0)) if b_master else 0.0
+        m_active = int(b_master.get("activeNodes", count)) if b_master else count
+
         audio_out = {
-            "rms": round(avg_rms, 4),
-            "peak": round(peak_val, 4),
-            "clipping": bool(peak_val >= 0.99),
-            "spectral_centroid": round(400.0 + avg_rms * 2400.0, 1),
-            "spectral_flux": round(min(1.0, abs(avg_rms - getattr(self, "_prev_brain_rms", avg_rms)) * 4.0), 4),
+            "rms": round(min(1.5, max(0.0, m_rms)), 4),
+            "peak": round(min(1.5, max(0.0, m_peak)), 4),
+            "clipping": bool(m_peak >= 0.99 or m_clips > 0),
+            "clip_count": m_clips,
+            "dynamic_range": round(min(1.5, max(0.0, m_dyn)), 4),
+            "stereo_balance": round(min(1.0, max(-1.0, m_bal)), 3),
+            "active_audio_nodes": m_active,
+            "spectral_centroid": round(400.0 + min(1.0, m_rms) * 2400.0, 1),
+            "spectral_flux": round(min(1.0, abs(m_rms - getattr(self, "_prev_brain_rms", m_rms)) * 4.0), 4),
         }
-        self._prev_brain_rms = avg_rms
+        self._prev_brain_rms = m_rms
         return audio_out, node_local, edge_weights, param_values
+
+    def apply_brain_control_commands(self, snap: dict | None = None, force: bool = False) -> dict:
+        snap = snap or (self.brain_bridge.get_control_snapshot() if hasattr(self, "brain_bridge") else {})
+        mode = str(snap.get("mode") or "")
+        if not force and mode not in {"co-pilot", "autonomous"}:
+            return {"applied": 0}
+
+        now = time.monotonic()
+        if not hasattr(self, "_last_brain_struct_op_ts"):
+            self._last_brain_struct_op_ts = 0.0
+
+        mod_actions = list(snap.get("modulator_actions") or [])
+        node_actions = list(snap.get("node_actions") or [])
+        ui_updates = dict(snap.get("ui_updates") or {})
+
+        if hasattr(self, "brain_bridge"):
+            with self.brain_bridge._lock:
+                self.brain_bridge.pending_modulator_actions.clear()
+                self.brain_bridge.pending_node_actions.clear()
+                self.brain_bridge.pending_ui_updates.clear()
+
+        applied = 0
+
+        # 1. Alle UI- & Regler-Variablen steuern
+        if ui_updates:
+            if "macro_mod" in ui_updates:
+                val = ui_updates.pop("macro_mod")
+                if val is None:
+                    self._macro_override = None
+                else:
+                    self._macro_override = max(-1.0, min(1.0, float(val)))
+                applied += 1
+
+            node_params = ui_updates.get("node_params")
+            flat_params = ui_updates.get("params")
+            ui_vars = {
+                k: v for k, v in ui_updates.items()
+                if k not in {"node_params", "params"}
+            }
+            if ui_vars:
+                with self._lock:
+                    cur_ui = getattr(self, "_brain_ui_vars", None)
+                    if not isinstance(cur_ui, dict):
+                        cur_ui = {}
+                        self._brain_ui_vars = cur_ui
+                    cur_ui.update(ui_vars)
+                applied += 1
+
+            if isinstance(node_params, dict) and node_params:
+                try:
+                    self.update_control(node_params=node_params)
+                    applied += 1
+                except Exception:
+                    pass
+            elif isinstance(flat_params, dict) and flat_params:
+                with self._lock:
+                    target_nids = list(self.net.nodes.keys())
+                mapped = {}
+                for nid in target_nids:
+                    eng = self._node_engines.get(nid, "water")
+                    mapped[nid] = {eng: {str(k): float(v) for k, v in flat_params.items() if isinstance(v, (int, float))}}
+                if mapped:
+                    try:
+                        self.update_control(node_params=mapped)
+                        applied += 1
+                    except Exception:
+                        pass
+
+        # 2. Modulatoren anlegen, ändern, umschalten oder löschen
+        for act in mod_actions:
+            op = str(act.get("op") or act.get("action") or "update").lower()
+            mid = str(act.get("id") or act.get("mod_id") or "")
+            if op in {"add", "create"}:
+                self.add_modulator(
+                    kind=str(act.get("kind") or "bio_pulse"),
+                    target_type=str(act.get("target_type") or "cable_gain"),
+                    target_ref=str(act.get("target_ref") if act.get("target_ref") is not None else "0"),
+                    rate_hz=float(act.get("rate_hz", 0.25)),
+                    depth=float(act.get("depth", 0.35)),
+                )
+                applied += 1
+            elif op in {"delete", "remove"} and mid:
+                if self.remove_modulator(mid):
+                    applied += 1
+            elif op == "toggle" and mid:
+                if self.toggle_modulator(mid):
+                    applied += 1
+            elif op in {"update", "set"} and mid:
+                self.update_modulator(
+                    mod_id=mid,
+                    rate_hz=act.get("rate_hz"),
+                    depth=act.get("depth"),
+                    kind=act.get("kind"),
+                    target_type=act.get("target_type"),
+                    target_ref=act.get("target_ref"),
+                    enabled=act.get("enabled"),
+                )
+                applied += 1
+
+        # 3. Node-Lifecycle (anlegen, Engine wechseln, entfernen) mit Cooldown gegen Flackern
+        cooldown_ok = force or (now - self._last_brain_struct_op_ts >= 3.0)
+        for act in node_actions:
+            op = str(act.get("op") or act.get("action") or "").lower()
+            nid = str(act.get("node_id") or act.get("id") or "")
+            if op in {"set_engine", "switch_engine", "engine"} and nid:
+                if not bool((getattr(self, "_bio_config", {}) or {}).get("engine_mutation_enabled", True)):
+                    continue
+                eng = str(act.get("engine") or "water")
+                if self.set_node_engine(nid, eng):
+                    applied += 1
+            elif op in {"add", "create"} and cooldown_ok:
+                created = self.add_nodes(
+                    count=int(act.get("count", 1)),
+                    role=str(act.get("role") or "synapsESP"),
+                    units=int(act.get("units", 24)),
+                    engine=act.get("engine"),
+                    auto_patch=bool(act.get("auto_patch", True)),
+                )
+                if created:
+                    self._last_brain_struct_op_ts = now
+                    applied += len(created)
+            elif op in {"delete", "remove"} and nid and cooldown_ok:
+                with self._lock:
+                    node_count = len(self.net.nodes)
+                if node_count > 1 and self.remove_node(nid):
+                    self._last_brain_struct_op_ts = now
+                    applied += 1
+
+        return {"applied": applied}
 
     def tick_brain_bridge(self, interval_sec: float = 0.25) -> None:
         now = time.monotonic()
@@ -1516,9 +1802,14 @@ class PiModule:
 
         with self._lock:
             audio_out, node_local, edge_weights, param_values = self._collect_brain_telemetry()
-            snap = self.brain_bridge.get_control_snapshot()
-            deltas = snap.get("edge_weight_deltas") or {}
-            if deltas and snap.get("mode") in {"co-pilot", "autonomous"}:
+
+        snap = self.brain_bridge.get_control_snapshot()
+        self.apply_brain_control_commands(snap)
+        deltas = snap.get("edge_weight_deltas") or {}
+        mode = snap.get("mode")
+
+        if deltas and mode in {"co-pilot", "autonomous"}:
+            with self._lock:
                 for key, delta in deltas.items():
                     if ":" not in key or "->" not in key:
                         continue
@@ -1532,6 +1823,238 @@ class PiModule:
                             cur_w = float(weights[r_i][c_i])
                             weights[r_i][c_i] = max(-1.0, min(1.0, cur_w + float(delta)))
 
+        # Aktives Kabel-Management durch das Brain bei co-pilot / autonomous
+        if snap.get("mode") in {"co-pilot", "autonomous"}:
+            gain_trim = float(snap.get("master_gain_trim", 0.0) or 0.0)
+            b_state = snap.get("brain_state") or {}
+            stagnation = float(b_state.get("stagnation", 0.0) or 0.0)
+            high_sat_nodes = {
+                str(row.get("node_id"))
+                for row in node_local
+                if float(row.get("saturation", 0.0)) > 0.78
+                or float(row.get("activation", 0.0)) >= 0.98
+                or bool(row.get("clipping", False))
+            }
+            cable_mode = self.get_cable_control_mode()
+            if cable_mode == "local":
+                if hasattr(self.brain_bridge, "pending_cable_actions"):
+                    with self.brain_bridge._lock:
+                        self.brain_bridge.pending_cable_actions.clear()
+            else:
+                is_brain_full = (cable_mode == "brain")
+                gain_cap = 0.85 if is_brain_full else 1.05
+                gain_scale = 0.09 if is_brain_full else 0.05
+                trim_scale = 0.015 if is_brain_full else 0.008
+                auto_op_cooldown = 4.0 if is_brain_full else 18.0
+                if not hasattr(self, "_last_brain_cable_op_ts"):
+                    self._last_brain_cable_op_ts = 0.0
+                if not hasattr(self, "_brain_cable_rng"):
+                    import random as _py_random
+                    self._brain_cable_rng = _py_random.Random(42)
+
+                mean_delta = (sum(float(v) for v in deltas.values()) / len(deltas)) if deltas else 0.0
+
+                with self._lock:
+                    cables = getattr(self.net, "cables", None) or []
+                    for cable in cables:
+                        if getattr(cable, "enabled", True) is False:
+                            continue
+                        node_delta = 0.0
+                        for k, v in deltas.items():
+                            if k.startswith(f"{cable.src_node}:") or k.startswith(f"{cable.dst_node}:"):
+                                node_delta += float(v)
+                        effective_delta = node_delta if abs(node_delta) > 1e-6 else mean_delta
+                        step_gain = (effective_delta * gain_scale) + (gain_trim * trim_scale)
+                        cur_g = float(getattr(cable, "gain", 0.6))
+                        if is_brain_full and cable.dst_node in high_sat_nodes:
+                            cur_g = cur_g * 0.85
+                            if step_gain > 0:
+                                step_gain *= 0.25
+                        elif is_brain_full and abs(cur_g) > 0.78 and abs(step_gain) < 1e-4:
+                            cur_g = cur_g * 0.92
+                        if abs(step_gain) > 1e-5 or abs(cur_g - float(getattr(cable, "gain", 0.6))) > 1e-5:
+                            cable.gain = round(max(-gain_cap, min(gain_cap, cur_g + step_gain)), 3)
+
+                    cable_actions = snap.get("cable_actions") or []
+                    if cable_actions:
+                        for act in cable_actions:
+                            op = str(act.get("op", "")).lower()
+                            idx = act.get("index")
+                            if op == "set_gain" and isinstance(idx, int) and 0 <= idx < len(cables):
+                                g_val = float(act.get("gain", cables[idx].gain))
+                                cables[idx].gain = round(max(-1.5, min(1.5, g_val)), 3)
+                            elif is_brain_full and op == "toggle" and isinstance(idx, int) and 0 <= idx < len(cables):
+                                cur_en = getattr(cables[idx], "enabled", True)
+                                setattr(cables[idx], "enabled", not bool(cur_en))
+                            elif is_brain_full and op == "remove" and isinstance(idx, int) and 0 <= idx < len(cables):
+                                self.net.remove_cable(idx)
+                                cables = getattr(self.net, "cables", None) or []
+                            elif is_brain_full and op == "rewire" and isinstance(idx, int) and 0 <= idx < len(cables):
+                                target_c = cables[idx]
+                                n_src = str(act.get("src_node") or target_c.src_node)
+                                n_dst = str(act.get("dst_node") or target_c.dst_node)
+                                if n_src in self.net.nodes and n_dst in self.net.nodes and n_src != n_dst:
+                                    target_c.src_node = n_src
+                                    target_c.dst_node = n_dst
+                                    if "src_port" in act and act["src_port"]:
+                                        target_c.src_port = str(act["src_port"])
+                                    if "dst_port" in act and act["dst_port"]:
+                                        target_c.dst_port = str(act["dst_port"])
+                                    if "gain" in act and act["gain"] is not None:
+                                        target_c.gain = round(max(-1.5, min(1.5, float(act["gain"]))), 3)
+                                    if "delay_steps" in act and act["delay_steps"] is not None:
+                                        target_c.delay_steps = max(0, min(64, int(act["delay_steps"])))
+                            elif is_brain_full and op == "add" and len(cables) < 24:
+                                src_n = str(act.get("src_node", ""))
+                                dst_n = str(act.get("dst_node", ""))
+                                if src_n in self.net.nodes and dst_n in self.net.nodes and src_n != dst_n:
+                                    new_c = PatchCable(
+                                        src_node=src_n,
+                                        src_port=str(act.get("src_port", "cv0")),
+                                        dst_node=dst_n,
+                                        dst_port=str(act.get("dst_port", "cv0")),
+                                        gain=max(-1.5, min(1.5, float(act.get("gain", 0.55)))),
+                                        delay_steps=max(0, min(64, int(act.get("delay_steps", 1)))),
+                                    )
+                                    self.net.add_cable(new_c)
+                                    cables = getattr(self.net, "cables", None) or []
+                        if hasattr(self.brain_bridge, "pending_cable_actions"):
+                            with self.brain_bridge._lock:
+                                self.brain_bridge.pending_cable_actions.clear()
+
+                    if now - self._last_brain_cable_op_ts >= auto_op_cooldown:
+                        changed = False
+                        nids = list(self.net.nodes.keys())
+                        ports_out = ["cv0", "cv1", "cv2", "cv3", "gate"]
+                        ports_in = ["cv0", "cv1", "cv2", "cv3", "gate0"]
+                        if high_sat_nodes:
+                            sat_cables = [
+                                (i, c) for i, c in enumerate(cables)
+                                if getattr(c, "enabled", True) is not False and c.dst_node in high_sat_nodes
+                            ]
+                            if sat_cables:
+                                for _, c_sat in sat_cables:
+                                    c_sat.gain = round(c_sat.gain * (0.70 if is_brain_full else 0.88), 3)
+                                    if abs(c_sat.gain) < 0.08:
+                                        c_sat.gain = 0.08 if c_sat.gain >= 0 else -0.08
+                                changed = True
+                                if is_brain_full and len(nids) >= 2:
+                                    if len(sat_cables) > 1 and len(cables) > 2:
+                                        rm_idx = sat_cables[-1][0]
+                                        self.net.remove_cable(rm_idx)
+                                        cables = getattr(self.net, "cables", None) or []
+                                    elif cables and self._brain_cable_rng.random() < 0.45:
+                                        rew_idx = sat_cables[0][0]
+                                        if 0 <= rew_idx < len(cables):
+                                            src_n, dst_n = self._brain_cable_rng.sample(nids, 2)
+                                            cables[rew_idx].src_node = src_n
+                                            cables[rew_idx].dst_node = dst_n
+                                            cables[rew_idx].dst_port = self._brain_cable_rng.choice(ports_in[:4])
+                                            cables[rew_idx].delay_steps = self._brain_cable_rng.randint(1, 5)
+                        elif is_brain_full and len(nids) >= 2:
+                            roll = self._brain_cable_rng.random()
+                            if stagnation > 0.65:
+                                disabled_indices = [i for i, c in enumerate(cables) if getattr(c, "enabled", True) is False]
+                                if disabled_indices and roll < 0.45:
+                                    pick = self._brain_cable_rng.choice(disabled_indices)
+                                    setattr(cables[pick], "enabled", True)
+                                    if abs(cables[pick].gain) < 0.15:
+                                        cables[pick].gain = round(self._brain_cable_rng.uniform(0.35, 0.75), 3)
+                                    changed = True
+                                elif len(cables) < 20 and roll < 0.82:
+                                    src_n, dst_n = self._brain_cable_rng.sample(nids, 2)
+                                    sp = "gate" if self._is_pi_node(src_n) else self._brain_cable_rng.choice(ports_out[:4])
+                                    dp = "gate0" if sp == "gate" else self._brain_cable_rng.choice(ports_in[:4])
+                                    key_exists = any(
+                                        c.src_node == src_n and c.dst_node == dst_n and c.src_port == sp and c.dst_port == dp
+                                        for c in cables
+                                    )
+                                    if not key_exists:
+                                        new_c = PatchCable(
+                                            src_node=src_n,
+                                            src_port=sp,
+                                            dst_node=dst_n,
+                                            dst_port=dp,
+                                            gain=round(self._brain_cable_rng.uniform(-0.7, 0.8), 3),
+                                            delay_steps=self._brain_cable_rng.randint(1, 6),
+                                        )
+                                        changed = self.net.add_cable(new_c)
+                                elif cables:
+                                    idx_m = self._brain_cable_rng.randrange(len(cables))
+                                    src_n, dst_n = self._brain_cable_rng.sample(nids, 2)
+                                    cables[idx_m].src_node = src_n
+                                    cables[idx_m].dst_node = dst_n
+                                    cables[idx_m].dst_port = self._brain_cable_rng.choice(ports_in[:4])
+                                    cables[idx_m].delay_steps = self._brain_cable_rng.randint(1, 6)
+                                    changed = True
+                            elif roll < 0.28 and cables:
+                                idx_m = self._brain_cable_rng.randrange(len(cables))
+                                src_n, dst_n = self._brain_cable_rng.sample(nids, 2)
+                                cables[idx_m].src_node = src_n
+                                cables[idx_m].dst_node = dst_n
+                                cables[idx_m].dst_port = self._brain_cable_rng.choice(ports_in[:4])
+                                cables[idx_m].delay_steps = self._brain_cable_rng.randint(1, 5)
+                                changed = True
+                            elif roll < 0.56 and len(cables) < 18:
+                                src_n, dst_n = self._brain_cable_rng.sample(nids, 2)
+                                sp = self._brain_cable_rng.choice(ports_out[:4])
+                                dp = self._brain_cable_rng.choice(ports_in[:4])
+                                if not any(c.src_node == src_n and c.dst_node == dst_n and c.src_port == sp and c.dst_port == dp for c in cables):
+                                    changed = self.net.add_cable(PatchCable(
+                                        src_node=src_n,
+                                        src_port=sp,
+                                        dst_node=dst_n,
+                                        dst_port=dp,
+                                        gain=round(self._brain_cable_rng.uniform(-0.65, 0.75), 3),
+                                        delay_steps=self._brain_cable_rng.randint(1, 5),
+                                    ))
+                            elif roll < 0.78 and len(cables) > 2:
+                                idx_rm = self._brain_cable_rng.randrange(len(cables))
+                                self.net.remove_cable(idx_rm)
+                                changed = True
+                        elif stagnation > 0.82:
+                            disabled_indices = [i for i, c in enumerate(cables) if getattr(c, "enabled", True) is False]
+                            if disabled_indices:
+                                pick = self._brain_cable_rng.choice(disabled_indices)
+                                setattr(cables[pick], "enabled", True)
+                                if abs(cables[pick].gain) < 0.15:
+                                    cables[pick].gain = 0.45
+                                changed = True
+                            elif len(cables) < 20 and len(nids) >= 2:
+                                src_n, dst_n = self._brain_cable_rng.sample(nids, 2)
+                                existing = {(c.src_node, c.dst_node) for c in cables}
+                                if (src_n, dst_n) not in existing:
+                                    new_c = PatchCable(
+                                        src_node=src_n,
+                                        src_port="cv0",
+                                        dst_node=dst_n,
+                                        dst_port="cv0",
+                                        gain=0.45,
+                                        delay_steps=1,
+                                    )
+                                    changed = self.net.add_cable(new_c)
+                        if changed:
+                            self._last_brain_cable_op_ts = now
+                            self._save_state_unlocked()
+
+        # Parameter- & Sättigungs-Brücke bei co-pilot / autonomous
+        if snap.get("mode") in {"co-pilot", "autonomous"}:
+            gain_trim = float(snap.get("master_gain_trim", 0.0) or 0.0)
+            b_state = snap.get("brain_state") or {}
+            stagnation = float(b_state.get("stagnation", 0.0) or 0.0)
+            high_sat_nodes = [row.get("node_id") for row in node_local if float(row.get("saturation", 0.0)) > 0.85]
+            with self._lock:
+                if abs(gain_trim) > 1e-4:
+                    for n in self.net.nodes.values():
+                        cur_te = float(getattr(n.cfg, "target_energy", 0.32))
+                        n.cfg.target_energy = max(0.05, min(0.85, cur_te + gain_trim * 0.05))
+                for nid in high_sat_nodes:
+                    n = self.net.nodes.get(nid)
+                    if n is not None:
+                        n.cfg.target_energy = max(0.05, float(n.cfg.target_energy) * 0.92)
+                if stagnation > 0.82 and self._macro_override is None:
+                    self.coord.macro_mod = max(-1.0, min(1.0, float(self.coord.macro_mod) + 0.03))
+
         if hasattr(self, "cell_manager"):
             with self._lock:
                 self.cell_manager.sync_virtual_nodes(self.net.nodes, node_local)
@@ -1541,6 +2064,8 @@ class PiModule:
                     "goal_profile": snap.get("goal_profile"),
                     "mode": snap.get("mode"),
                     "edge_weight_deltas": deltas,
+                    "engine_bias": snap.get("engine_bias", 0.0),
+                    "engine_biases": snap.get("engine_biases") or {},
                     "master_gain_trim": snap.get("master_gain_trim", 0.0),
                 })
         self.brain_bridge.send_telemetry(audio_out, node_local, edge_weights, param_values)
