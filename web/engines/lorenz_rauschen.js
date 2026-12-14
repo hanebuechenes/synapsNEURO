@@ -165,6 +165,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     const dt = clamp((0.0012 + spdNorm * 0.0065) * (frames / 128.0), 0.0005, 0.014);
     const sigma = 6.0 + sigmaNorm * 12.0;

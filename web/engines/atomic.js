@@ -115,8 +115,12 @@ function extractCvinSignal(payload = {}, params = {}) {
 // Atomic Engine – mehrstimmige atomare Klangwelten (Orbitals, Decay, Plasma, Lattice)
 // mit Stereo-Effekten, Sub-/Schalen-Stimmen, Zufallsmodulation und CVIN/Brain-Anbindung.
 export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
   let analysisRms = 0.0;
   let analysisPeak = 0.0;
+  let _tapAnalyser = null;
+  let _tapBuf = null;
 
   const shapeCv = createCvShaper({ slewSec: 0.45, depth: 0.65, maxLfoHz: 1.2 });
   const smoother = createParamSmoother(
@@ -261,6 +265,14 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     compressor.connect(masterGain);
   }
   masterGain.connect(out);
+  try {
+    if (typeof audioCtx !== 'undefined' && audioCtx && typeof audioCtx.createAnalyser === 'function') {
+      _tapAnalyser = audioCtx.createAnalyser();
+      _tapAnalyser.fftSize = 512;
+      _tapBuf = new Float32Array(_tapAnalyser.fftSize);
+      masterGain.connect(_tapAnalyser);
+    }
+  } catch (_) {}
 
   if (panL && panR) {
     dryBusL.connect(panL);
@@ -576,8 +588,27 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   let eventTimer = randRange(0.25, 0.85);
   let pauseTimer = 0.0;
 
+  function _sampleAnalyser() {
+    if (!_tapAnalyser || !_tapBuf) return;
+    try {
+      _tapAnalyser.getFloatTimeDomainData(_tapBuf);
+      let sq = 0.0, pk = 0.0;
+      for (let i = 0; i < _tapBuf.length; i++) {
+        const v = _tapBuf[i] || 0;
+        if (Number.isFinite(v)) {
+          sq += v * v;
+          const a = Math.abs(v);
+          if (a > pk) pk = a;
+        }
+      }
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(sq / _tapBuf.length)));
+      analysisPeak = Math.min(1, Math.max(pk, analysisPeak * 0.92));
+    } catch (_) {}
+  }
+
   return {
     update(payload = {}) {
+      const gate = Boolean(payload && payload.gate);
       const {
         now = audioCtx.currentTime,
         f0 = 110,
@@ -708,6 +739,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       }
       const telemetry = computeTelemetry(now, levelNorm, fluxNorm, fmNorm, stereoNorm, pulseEnv);
       return { telemetry };
+          _sampleAnalyser();
     },
 
 
@@ -740,6 +772,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     },
 
     destroy() {
+      try { if (_tapAnalyser) _tapAnalyser.disconnect(); } catch (_) {}
       for (const osc of [modLfoL, modLfoR]) {
         try { osc.stop(); osc.disconnect(); } catch (_) {}
       }

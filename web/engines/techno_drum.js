@@ -365,6 +365,22 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       outR[i] = Math.min(0.90, Math.max(-0.90, softDrive(lpOutR * (clamp(cfg.level, 0, 1) <= 0.01 ? 0.0 : Math.pow(clamp(cfg.level, 0, 1), 0.72) * 1.65), cfg.driveAmt * 0.35)));
       void blockSec;
     }
+    if (typeof frames === 'number' && frames > 0) {
+      let _sq = 0.0;
+      let _pk = 0.0;
+      for (let _i = 0; _i < frames; _i++) {
+        const _l = (typeof outL !== 'undefined' && outL) ? outL[_i] : 0;
+        const _r = (typeof outR !== 'undefined' && outR) ? outR[_i] : _l;
+        const _m = 0.5 * (_l + _r);
+        if (Number.isFinite(_m)) _sq += _m * _m;
+        const _a = Math.max(Math.abs(_l || 0), Math.abs(_r || 0));
+        if (Number.isFinite(_a) && _a > _pk) _pk = _a;
+      }
+      rmsAcc = _sq;
+      peakHold = _pk;
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(rmsAcc / frames)));
+      analysisPeak = Math.min(1, Math.max(peakHold, analysisPeak * 0.92));
+    }
   };
 
   proc.connect(out);
@@ -446,6 +462,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
         0.0,
         1.0
       );
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({ bpm, kickHz, kickDecay, punchAmt, grooveDyn, driveAmt, hatOpen, cutoffHz, space, level });
 

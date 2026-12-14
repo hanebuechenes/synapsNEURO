@@ -126,6 +126,8 @@ function extractCvinSignal(payload, params) {
 function createLeafNoiseBuffer(audioCtx, seconds = 4.0) {
   let analysisRms = 0.0;
   let analysisPeak = 0.0;
+  let _tapAnalyser = null;
+  let _tapBuf = null;
 
   const sr = audioCtx.sampleRate || 48000;
   const len = Math.max(1, Math.floor(sr * seconds));
@@ -141,6 +143,8 @@ function createLeafNoiseBuffer(audioCtx, seconds = 4.0) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
   const hasStereo = typeof audioCtx.createStereoPanner === 'function';
   const shapeCv = createCvShaper({ slewSec: 2.8, depth: 0.12, maxLfoHz: 0.09 });
 
@@ -261,6 +265,14 @@ export function createEngine({ audioCtx, out }) {
   }
 
   masterGain.connect(out || audioCtx.destination);
+  try {
+    if (typeof audioCtx !== 'undefined' && audioCtx && typeof audioCtx.createAnalyser === 'function') {
+      _tapAnalyser = audioCtx.createAnalyser();
+      _tapAnalyser.fftSize = 512;
+      _tapBuf = new Float32Array(_tapAnalyser.fftSize);
+      masterGain.connect(_tapAnalyser);
+    }
+  } catch (_) {}
 
   const tStart = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
 
@@ -555,6 +567,24 @@ export function createEngine({ audioCtx, out }) {
   };
   let lastGate = false;
 
+  function _sampleAnalyser() {
+    if (!_tapAnalyser || !_tapBuf) return;
+    try {
+      _tapAnalyser.getFloatTimeDomainData(_tapBuf);
+      let sq = 0.0, pk = 0.0;
+      for (let i = 0; i < _tapBuf.length; i++) {
+        const v = _tapBuf[i] || 0;
+        if (Number.isFinite(v)) {
+          sq += v * v;
+          const a = Math.abs(v);
+          if (a > pk) pk = a;
+        }
+      }
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(sq / _tapBuf.length)));
+      analysisPeak = Math.min(1, Math.max(pk, analysisPeak * 0.92));
+    } catch (_) {}
+  }
+
   return {
     update(payload = {}) {
       const params = payload.params || payload;
@@ -584,39 +614,68 @@ export function createEngine({ audioCtx, out }) {
         modAmt: clamp(modAmt * 0.38 + cvin.mag * 0.04, 0.05, 0.65),
       });
 
+      const rootHzVal = numParam(params, ['ROOT_HZ', 'root_hz', 'rootHz', 'ROOT', 'root'], 40, 440, 196);
+      const seedVal = numParam(params, ['SEED', 'seed'], 0, 9999, 1);
+      const seedShift = ((Math.abs(Math.floor(seedVal)) % 17) - 8) * 0.015;
       const baseHz = clamp(
-        numParam(params, ['BASE_HZ', 'base_hz', 'baseHz'], 140, 320, 196),
+        numParam(params, ['BASE_HZ', 'base_hz', 'baseHz'], 140, 320, rootHzVal > 140 && rootHzVal < 320 ? rootHzVal : (140 + (rootHzVal % 180))),
         140,
         320
       );
 
+      const slowR = normParam(params, ['SLOW_RHYTH', 'slow_rhyth'], 0.5);
+      const fastR = normParam(params, ['FAST_RHYTH', 'fast_rhyth'], 0.5);
+      const clkStep = normParam(params, ['CLK_STEP', 'clk_step'], 0.5);
       const pulseRate = clamp(
-        normParam(params, ['PULSE_RT', 'pulse_rt', 'pace', 'PACE'], 0.48) + 0.08 * (shaped.n1 - 0.5),
+        normParam(params, ['PULSE_RT', 'pulse_rt', 'pace', 'PACE'], 0.25 + 0.35 * slowR + 0.35 * fastR)
+          + 0.10 * (clkStep - 0.5)
+          + 0.08 * (shaped.n1 - 0.5),
         0.05,
         1.0
       );
+
+      const floraVar = normParam(params, ['FLORA_VAR', 'flora_var'], 0.5);
+      const mycelCpl = normParam(params, ['MYCEL_CPL', 'mycel_cpl'], 0.5);
+      const sapFlow = normParam(params, ['SAP_FLOW', 'sap_flow'], 0.5);
       const growth = clamp(
-        normParam(params, ['GROWTH', 'growth', 'CELL_FUSE', 'cell_fuse'], 0.62) + 0.08 * (shaped.n2 - 0.5),
+        normParam(params, ['GROWTH', 'growth', 'CELL_FUSE', 'cell_fuse'], 0.25 + 0.30 * floraVar + 0.25 * mycelCpl + 0.20 * sapFlow)
+          + seedShift
+          + 0.08 * (shaped.n2 - 0.5),
         0.05,
         1.0
       );
+
+      const spores = normParam(params, ['SPORES', 'spores'], 0.5);
+      const sporeRm = normParam(params, ['SPORE_RM', 'spore_rm'], 0.5);
+      const sporeBr = normParam(params, ['SPORE_BR', 'spore_br'], 0.5);
       const leafRustle = clamp(
-        normParam(params, ['LEAF_RUSTLE', 'leaf_rustle', 'FLUID_FLOW', 'fluid_flow'], 0.36) + 0.06 * (shaped.n0 - 0.5),
+        normParam(params, ['LEAF_RUSTLE', 'leaf_rustle', 'FLUID_FLOW', 'fluid_flow'], 0.20 + 0.35 * spores + 0.25 * sporeRm + 0.20 * sporeBr)
+          + 0.06 * (shaped.n0 - 0.5),
         0.0,
         1.0
       );
+
+      const creakSoft = normParam(params, ['CREAK_SOFT', 'creak_soft'], 0.5);
+      const toxicity = normParam(params, ['TOXICITY', 'toxicity'], 0.3);
+      const fmDepth = normParam(params, ['FM_DEPTH', 'fm_depth'], 0.4);
       const woodCrack = clamp(
-        normParam(params, ['WOOD_CRACK', 'wood_crack', 'DRIFT_MIX', 'drift_mix'], 0.58) + 0.08 * (shaped.n3 - 0.5),
+        normParam(params, ['WOOD_CRACK', 'wood_crack', 'DRIFT_MIX', 'drift_mix'], 0.25 + 0.35 * creakSoft + 0.20 * toxicity + 0.20 * fmDepth)
+          + 0.08 * (shaped.n3 - 0.5),
         0.0,
         1.0
       );
+
+      const orbit3d = normParam(params, ['ORBIT_3D', 'orbit_3d'], 0.5);
       const space3d = clamp(
-        normParam(params, ['SPACE_3D', 'space_3d', 'SPACE', 'space'], 0.74),
+        normParam(params, ['SPACE_3D', 'space_3d', 'SPACE', 'space'], 0.45 + 0.45 * orbit3d),
         0.0,
         1.0
       );
+
+      const breath = normParam(params, ['BREATH', 'breath'], 0.5);
+      const canopyLp = normParam(params, ['CANOPY_LP', 'canopy_lp'], 0.6);
       const warmth = clamp(
-        normParam(params, ['WARMTH', 'warmth', 'CHAMBER_LP', 'chamber_lp'], 0.66),
+        normParam(params, ['WARMTH', 'warmth', 'CHAMBER_LP', 'chamber_lp'], 0.25 + 0.35 * canopyLp + 0.25 * breath),
         0.1,
         1.0
       );
@@ -630,6 +689,7 @@ export function createEngine({ audioCtx, out }) {
         0.0,
         1.0
       );
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({
         pulseRate,
@@ -797,6 +857,7 @@ export function createEngine({ audioCtx, out }) {
         totalVoices: NUM_LOW_VOICES + NUM_MID_VOICES + NUM_LEAF_VOICES + NUM_WOOD_VOICES + NUM_BUD_VOICES,
       };
       return { telemetry: lastTelemetry };
+          _sampleAnalyser();
     },
 
     getTelemetry() {
@@ -836,6 +897,7 @@ export function createEngine({ audioCtx, out }) {
     },
 
     destroy() {
+      try { if (_tapAnalyser) _tapAnalyser.disconnect(); } catch (_) {}
       for (const lv of lowVoices) {
         try { lv.osc.stop(); } catch (_) {}
         for (const n of [lv.osc, lv.lp, lv.gain, lv.panner]) {

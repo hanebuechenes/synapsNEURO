@@ -183,6 +183,7 @@ export function createEngine({ audioCtx, out }) {
     const space = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoW = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const level = clamp(smoother.get('level'), 0.0, 1.0);
+      if (level <= 0.005) { level = 0; }
 
     // Kondensator-Aufladung bis zum Überschlag (gesteuert durch CHARGE_RT)
     const chargeRate = 0.12 + Math.pow(chargeRt, 1.15) * 3.6;
@@ -320,6 +321,7 @@ export function createEngine({ audioCtx, out }) {
       const space = clamp(normParam(params, ['SPACE', 'space'], 0.58) + 0.10 * (shaped.n3 - 0.5) + bNo * 0.20, 0.0, 1.0);
       const stereoW = clamp(normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.78) + bNo * 0.15, 0.0, 1.0);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.72) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0.0, 1.0);
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({ chargeRt, coronaHz, sparkDens, humAmt, arcDecay, sparkLvl, echoFb, hpHz, space, stereoW, level });
 

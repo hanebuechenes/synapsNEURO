@@ -197,6 +197,7 @@ export function createEngine({ audioCtx, out }) {
     const roomNorm = clamp(smoother.get('roomSize') * (0.85 + 0.30 * gustB), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     const dropProbL = (0.0004 + 0.0068 * densNorm) * (1.0 + 0.9 * burstEnv);
     const dropProbR = dropProbL * (0.91 + 0.08 * gustB);
@@ -228,8 +229,6 @@ export function createEngine({ audioCtx, out }) {
       let peakHold = 0.0;
 
       const _g = levelNorm <= 0.01 ? 0.0 : Math.pow(levelNorm, 0.72) * 1.65;
-    let rmsAcc = 0.0;
-    let peakHold = 0.0;
 
     for (let i = 0; i < frames; i++) {
         const _lvl = clamp(typeof levelNorm !== 'undefined' ? levelNorm : (typeof level !== 'undefined' ? level : (typeof cfg !== 'undefined' && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1);
@@ -348,6 +347,7 @@ export function createEngine({ audioCtx, out }) {
       const roomSize = normParam(params, ['ROOM_SIZE', 'room_size', 'roomSize'], 0.68);
       const stereoW = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.86);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.72) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1);
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({
         density: clamp(density + 0.25 * shaped.c0 + bEn * 0.25 + cvin.mag * 0.10, 0, 1),

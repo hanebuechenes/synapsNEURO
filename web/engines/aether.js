@@ -185,6 +185,8 @@ function spatial3DGains(az, el, dist, stereoW) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
   const rng = createRng(0x4ae719b3);
   const shapeCv = createCvShaper({ slewSec: 0.25, depth: 0.35, maxLfoHz: 1.2 });
   const srInit = (audioCtx && audioCtx.sampleRate) || 48000;
@@ -440,12 +442,29 @@ export function createEngine({ audioCtx, out }) {
       const sumLR = absL + absR;
       if (sumLR > 1e-6) telPanAcc += (absR - absL) / sumLR;
     }
+    if (typeof frames === 'number' && frames > 0) {
+      let _sq = 0.0;
+      let _pk = 0.0;
+      for (let _i = 0; _i < frames; _i++) {
+        const _l = (typeof outL !== 'undefined' && outL) ? outL[_i] : 0;
+        const _r = (typeof outR !== 'undefined' && outR) ? outR[_i] : _l;
+        const _m = 0.5 * (_l + _r);
+        if (Number.isFinite(_m)) _sq += _m * _m;
+        const _a = Math.max(Math.abs(_l || 0), Math.abs(_r || 0));
+        if (Number.isFinite(_a) && _a > _pk) _pk = _a;
+      }
+      rmsAcc = _sq;
+      peakHold = _pk;
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(rmsAcc / frames)));
+      analysisPeak = Math.min(1, Math.max(peakHold, analysisPeak * 0.92));
+    }
   };
 
   proc.connect(out || audioCtx.destination);
 
   return {
     update(payload = {}) {
+      const gate = Boolean(payload && payload.gate);
       const pObj = (payload && typeof payload === 'object') ? payload : {};
       const now = Number.isFinite(pObj.now) ? pObj.now : (Number.isFinite(audioCtx && audioCtx.currentTime) ? audioCtx.currentTime : 0);
       const cv0 = Number.isFinite(pObj.cv0) ? pObj.cv0 : 0;

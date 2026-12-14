@@ -144,8 +144,13 @@ function softClip(x, lim = 0.90) {
 }
 
 export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
+  let lastGateHigh = false;
   let analysisRms = 0.0;
   let analysisPeak = 0.0;
+  let _tapAnalyser = null;
+  let _tapBuf = null;
 
   const shapeCv = createCvShaper({ slewSec: 2.2, depth: 0.22, maxLfoHz: 0.28 });
 
@@ -360,6 +365,14 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     chorusGain.connect(masterGain);
   }
   masterGain.connect(out);
+  try {
+    if (typeof audioCtx !== 'undefined' && audioCtx && typeof audioCtx.createAnalyser === 'function') {
+      _tapAnalyser = audioCtx.createAnalyser();
+      _tapAnalyser.fftSize = 512;
+      _tapBuf = new Float32Array(_tapAnalyser.fftSize);
+      masterGain.connect(_tapAnalyser);
+    }
+  } catch (_) {}
 
   const t0 = audioCtx.currentTime;
   bodyOscA.start(t0);
@@ -508,13 +521,38 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     return _muted ? { ...lastTelemetry, rms: 0, peak: 0, analysis: { rms: 0, peak: 0 } } : lastTelemetry;
   }
 
+  function _sampleAnalyser() {
+    if (!_tapAnalyser || !_tapBuf) return;
+    try {
+      _tapAnalyser.getFloatTimeDomainData(_tapBuf);
+      let sq = 0.0, pk = 0.0;
+      for (let i = 0; i < _tapBuf.length; i++) {
+        const v = _tapBuf[i] || 0;
+        if (Number.isFinite(v)) {
+          sq += v * v;
+          const a = Math.abs(v);
+          if (a > pk) pk = a;
+        }
+      }
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(sq / _tapBuf.length)));
+      analysisPeak = Math.min(1, Math.max(pk, analysisPeak * 0.92));
+    } catch (_) {}
+  }
+
   return {
     getTelemetry() {
-      const _muted = (typeof levelNorm === 'number' ? levelNorm : 0.5) <= 0.01;
-      return _muted ? { ...lastTelemetry, rms: 0, peak: 0, analysis: { rms: 0, peak: 0 } } : lastTelemetry;
+      const _r = Number(analysisRms || 0);
+      const _p = Number(analysisPeak || 0);
+      return {
+        analysis: { rms: Number(_r.toFixed(4)), peak: Number(_p.toFixed(4)) },
+        cvOut: Number(Math.max(-1, Math.min(1, _r * 2 - 1)).toFixed(4)),
+        gateOut: _p > 0.45 ? 1 : 0,
+      };
     },
 
+
     update(payload = {}) {
+      const gate = Boolean(payload && payload.gate);
       const {
         now = audioCtx.currentTime,
         f0 = 88,
@@ -746,6 +784,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     },
 
     destroy() {
+      try { if (_tapAnalyser) _tapAnalyser.disconnect(); } catch (_) {}
       for (const s of [bodyOscA, bodyOscB, subOsc, breathLfo, chorusLfo, fluidSrc, fluidLfo, ...cells.map(c => c.osc)]) {
         if (!s) continue;
         try { s.stop(); s.disconnect(); } catch (_) {}

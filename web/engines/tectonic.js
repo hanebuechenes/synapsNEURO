@@ -166,6 +166,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     stress = clamp(stress + (0.04 + driftNorm * 0.28) * blockSec, 0.0, 1.2);
     if (stress >= 1.0) {
@@ -262,6 +263,7 @@ export function createEngine({ audioCtx, out }) {
       const space = normParam(params, ['SPACE', 'space'], 0.62);
       const stereoW = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.75);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.72) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1);
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({
         driftRt: clamp(driftRt + 0.25 * shaped.c0 + bEn * 0.25, 0, 1),

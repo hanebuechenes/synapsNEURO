@@ -118,6 +118,72 @@ export function createBubbleBank(voices = 12) {
 let analysisRms = 0.0;
 let analysisPeak = 0.0;
 
+
+function _wcResolveParam(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) {
+    if (k in params && params[k] != null && params[k] !== '') return params[k];
+  }
+  const low = Object.fromEntries(Object.entries(params).map(([k, v]) => [k.toLowerCase(), v]));
+  for (const k of keys) {
+    const lk = k.toLowerCase();
+    if (lk in low && low[lk] != null && low[lk] !== '') return low[lk];
+  }
+  return undefined;
+}
+
+function extractBrainInfluence(payload = {}, params = {}) {
+  const srcObj =
+    (payload && (payload.brain || payload.brainState)) ||
+    _wcResolveParam(params, ['brain', '_brain']) ||
+    (payload && payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) ||
+    null;
+
+  const e = _wcResolveParam(params, ['BRAIN_ENERGY', 'brain_energy', 'energy']);
+  const t = _wcResolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = _wcResolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
+  const b = srcObj && typeof srcObj === 'object' ? srcObj : {};
+
+  return {
+    active: Boolean(srcObj || e !== undefined || t !== undefined || n !== undefined),
+    energy: clamp(Number(b.energy ?? b.coherence ?? e ?? 0.5), 0, 1),
+    tension: clamp(Number(b.tension ?? b.stagnation ?? b.flux_trend ?? t ?? 0.5), 0, 1),
+    novelty: clamp(Number(b.novelty ?? b.reward ?? n ?? 0.5), 0, 1),
+  };
+}
+
+function extractCvinSignal(payload = {}, params = {}) {
+  const rcv =
+    (payload && (payload.cvin ?? payload.cvIn)) ??
+    _wcResolveParam(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) {
+    val = clamp(Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv, -1.5, 1.5);
+  } else if (typeof rcv === 'string' && rcv.trim()) {
+    const x = Number(rcv);
+    if (Number.isFinite(x)) val = clamp(Math.abs(x) > 1.5 ? x / 5.0 : x, -1.5, 1.5);
+  } else if (rcv && typeof rcv === 'object') {
+    val = clamp(Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0, -1.5, 1.5);
+  }
+
+  const rg =
+    (payload && (payload.cvinGate ?? payload.cvInGate)) ??
+    _wcResolveParam(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+
+  const gate =
+    typeof rg === 'boolean'
+      ? rg
+      : typeof rg === 'number'
+      ? rg > 0.5
+      : typeof rg === 'string'
+      ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase())
+      : Math.abs(val) > 0.72;
+
+  return { value: val, mag: clamp(Math.abs(val), 0, 1.5), gate };
+}
+
 export function wrapStreamEngine(audioCtx, out, shaperOpts, onUpdate, onGate, onSample) {
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1 / sr;

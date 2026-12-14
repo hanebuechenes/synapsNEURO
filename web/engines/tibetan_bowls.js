@@ -211,6 +211,12 @@ function createBowl(idx) {
 }
 
 export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
+  let lastRms = 0;
+  let lastPeak = 0;
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1.0 / sr;
   const shapeCv = createCvShaper({ slewSec: 0.28, depth: 0.55, maxLfoHz: 1.5 });
@@ -483,6 +489,13 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     const outR = ev.outputBuffer.getChannelData(1);
     const frames = outL.length;
     const cfg = liveCfg;
+    if (!cfg || !Number.isFinite(cfg.level) || cfg.level <= 0.005) {
+      outL.fill(0);
+      outR.fill(0);
+      lastRms = 0.0;
+      lastPeak = 0.0;
+      return;
+    }
     const blockSec = frames * invSr;
 
     advanceBlock(blockSec, cfg);
@@ -512,7 +525,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
       decayMulArr[m] = Math.exp(-invSr / Math.max(tau, 0.05));
     }
 
-    const nChan = noiseBuf ? noiseBuf.getChannelData(0) : null;
+    const nChan = (typeof noiseBuf !== 'undefined' && noiseBuf) ? noiseBuf.getChannelData(0) : null;
 
     const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
     let sumSq = 0.0;
@@ -724,10 +737,16 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
         1.0
       );
 
+      const rawLevel = normParam(params, ['LEVEL', 'level', 'GAIN', 'gain'], 0.72);
+      const effLevel = rawLevel <= 0.005 ? 0.0 : clamp(rawLevel + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0.0, 1.0);
+
       smoother.setTargets({
         rootHz, strikeRate, sustainSec, beatingAmt, floraVar, breathAmt, orbitAmt, chimeMix,
-        malletSoft, singMix, toneLp, stereoW, roomSpace, reverbFb, level,
+        malletSoft, singMix, toneLp, stereoW, roomSpace, reverbFb, level: effLevel,
       });
+      if (typeof smoother.step === 'function') {
+        smoother.step(clamp(dt || 0.05, 0.005, 0.25), 0.05);
+      }
 
       liveCfg = {
         rootHz: smoother.get('rootHz'),
@@ -744,7 +763,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
         stereoW: smoother.get('stereoW'),
         roomSpace: smoother.get('roomSpace'),
         reverbFb: smoother.get('reverbFb'),
-        level: smoother.get('level'),
+        level: rawLevel <= 0.005 ? 0.0 : smoother.get('level'),
       };
 
       if (Math.abs(cv1) > 0.80) {

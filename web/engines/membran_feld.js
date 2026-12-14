@@ -190,6 +190,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     slowPhaseA = wrapTwoPi(slowPhaseA + TWO_PI * (0.012 + 0.055 * tensionNorm + randSigned() * 0.004) * blockSec);
     slowPhaseB = wrapTwoPi(slowPhaseB + TWO_PI * (0.006 + 0.040 * dampingNorm + randSigned() * 0.004) * blockSec);
@@ -232,6 +233,10 @@ export function createEngine({ audioCtx, out }) {
     const elev = 1.0 + memEl * 0.14 * stereoNorm;
     const itd = Math.round(az * sr * 0.0008);
 
+    let rmsAcc = 0.0;
+    let peakHold = 0.0;
+    if (typeof analysisRms === 'undefined') var analysisRms = 0;
+    if (typeof analysisPeak === 'undefined') var analysisPeak = 0;
     for (let i = 0; i < frames; i++) {
       let memSum = 0.0;
       for (let m = 0; m < MODES; m++) {

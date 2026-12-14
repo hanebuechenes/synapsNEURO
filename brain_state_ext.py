@@ -31,6 +31,9 @@ class ExtendedBrainState:
         self.density = 0.50
         self.warmth = 0.62
         self.drift_rate = 0.58
+        self.aging_pressure = 1.00
+        self.perf_longevity_bias = 1.25
+        self.survival_selectivity = 0.65
 
         self._event_counter = 0
         self.last_event: dict | None = None
@@ -78,6 +81,15 @@ class ExtendedBrainState:
         self.warmth = clamp01(0.65 * (1.0 - self.tension) + 0.35 * wave_slow)
         self.drift_rate = clamp01(0.60 * self.novelty + 0.25 * self.tension + 0.15)
 
+        raw_pressure = 0.65 + 0.55 * self.tension + 0.35 * self.novelty + 0.35 * over_load - 0.20 * self.warmth
+        target_pressure = max(0.35, min(2.20, raw_pressure))
+        target_longevity = max(0.60, min(2.00, 0.85 + 0.65 * self.warmth + 0.35 * self.energy - 0.25 * over_load))
+        target_selectivity = clamp01(0.30 + 0.45 * self.tension + 0.25 * self.novelty)
+
+        self.aging_pressure = round(self.aging_pressure + alpha * (target_pressure - self.aging_pressure), 4)
+        self.perf_longevity_bias = round(self.perf_longevity_bias + alpha * (target_longevity - self.perf_longevity_bias), 4)
+        self.survival_selectivity = round(self.survival_selectivity + alpha * (target_selectivity - self.survival_selectivity), 4)
+
         if self.last_event and (t - self.last_event["ts"]) > 12.0:
             self.last_event = None
 
@@ -92,5 +104,8 @@ class ExtendedBrainState:
             "density": round(self.density, 4),
             "warmth": round(self.warmth, 4),
             "drift_rate": round(self.drift_rate, 4),
+            "aging_pressure": round(self.aging_pressure, 4),
+            "perf_longevity_bias": round(self.perf_longevity_bias, 4),
+            "survival_selectivity": round(self.survival_selectivity, 4),
             "last_event": self.last_event,
         }

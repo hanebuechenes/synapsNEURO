@@ -287,6 +287,7 @@ export function createEngine({ audioCtx, out }) {
     const echoFbNorm = clamp(smoother.get('echoFb'), 0.0, 1.0);
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     // Lorenz-Chaos treibt Sprünge & Raumbewegung an
     const dtChaos = (0.002 + 0.012 * chaosNorm) * blockSec * 60.0;

@@ -88,8 +88,6 @@ function makeBiquad(sr) {
 }
 
 function setBandpass(bq, freq, q) {
-  let analysisRms = 0.0;
-  let analysisPeak = 0.0;
 
   const sr = bq.sr;
   const f = clamp(freq, 25, sr * 0.44);
@@ -237,6 +235,9 @@ export function createEngine({ audioCtx, out }) {
     triggerVoice(pick, strength, panOverride);
     triggerVoice(5, strength * 0.7, panOverride !== null ? -panOverride : null);
   }
+
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
 
   proc.onaudioprocess = (ev) => {
     const outL = ev.outputBuffer.getChannelData(0);
@@ -428,6 +429,22 @@ export function createEngine({ audioCtx, out }) {
 
       outL[i] = softClip((outLpL - outHpL * 0.35) * outGain, 0.96);
       outR[i] = softClip((outLpR - outHpR * 0.35) * outGain, 0.96);
+    }
+    if (typeof frames === 'number' && frames > 0) {
+      let _sq = 0.0;
+      let _pk = 0.0;
+      for (let _i = 0; _i < frames; _i++) {
+        const _l = (typeof outL !== 'undefined' && outL) ? outL[_i] : 0;
+        const _r = (typeof outR !== 'undefined' && outR) ? outR[_i] : _l;
+        const _m = 0.5 * (_l + _r);
+        if (Number.isFinite(_m)) _sq += _m * _m;
+        const _a = Math.max(Math.abs(_l || 0), Math.abs(_r || 0));
+        if (Number.isFinite(_a) && _a > _pk) _pk = _a;
+      }
+      rmsAcc = _sq;
+      peakHold = _pk;
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(rmsAcc / frames)));
+      analysisPeak = Math.min(1, Math.max(peakHold, analysisPeak * 0.92));
     }
   };
 

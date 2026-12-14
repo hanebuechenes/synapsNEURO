@@ -256,6 +256,7 @@ export function createEngine({ audioCtx, out }) {
     const stereoW = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const warmthNorm = clamp(smoother.get('warmth'), 0.1, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     lfoPhase += ZETA_TWO_PI * (0.03 + driftHz) * blockSec;
     if (lfoPhase >= ZETA_TWO_PI) lfoPhase -= ZETA_TWO_PI;
@@ -426,6 +427,7 @@ export function createEngine({ audioCtx, out }) {
       const stereoW = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.85);
       const warmth = clamp(normParam(params, ['WARMTH', 'warmth'], 0.68) + bTe * 0.15, 0.1, 1.0);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.65) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1);
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({
         baseHz: clamp(baseHz * Math.pow(2, shaped.c0 * 0.5 + cvin.value * 0.10), 55, 440),

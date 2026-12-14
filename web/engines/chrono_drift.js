@@ -332,7 +332,8 @@ export function createEngine({ audioCtx, out }) {
       };
       void shaped;
 
-      const gateHigh = Number(gate) > 0.5 || Boolean(cvin.gate);
+      const _rawGate = (payload && payload.gate !== undefined) ? payload.gate : (resolveParam(params, ['GATE', 'gate', 'TRG', 'trg']) ?? 0);
+      const gateHigh = Number(_rawGate) > 0.5 || Boolean(cvin.gate);
       if (gateHigh && !lastGateHigh) {
         pullPulse = 1.0;
       }

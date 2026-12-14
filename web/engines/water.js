@@ -22,8 +22,46 @@ function softClip(x, ceiling = 0.90) {
   const span = ceiling - knee;
   return sign * (knee + span * (over / (over + span)));
 }
+function resolveParam(params, keys) {
+  if (!params || typeof params !== 'object') return undefined;
+  for (const k of keys) if (k in params && params[k] != null && params[k] !== '') return params[k];
+  const low = Object.fromEntries(Object.entries(params).map(([k, v]) => [String(k).toLowerCase(), v]));
+  for (const k of keys) { const lk = String(k).toLowerCase(); if (lk in low && low[lk] != null && low[lk] !== '') return low[lk]; }
+  return undefined;
+}
+function extractBrainInfluence(payload, params) {
+  const raw = (payload && (payload.brain || payload.brainState)) || (params && (params.brain || params._brain)) ||
+    (payload && payload.nodeData && (payload.nodeData.brain || payload.nodeData.brain_state)) || null;
+  const e = resolveParam(params, ['BRAIN_ENERGY', 'brain_energy', 'coherence']);
+  const t = resolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
+  const n = resolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
+  const b = raw && typeof raw === 'object' ? raw : {};
+  const clamp01 = (x) => { const v = Number(x); return !Number.isFinite(v) ? 0.5 : (v < 0 ? 0 : (v > 1 ? 1 : v)); };
+  return {
+    active: Boolean(raw || e !== undefined || t !== undefined || n !== undefined),
+    energy: clamp01(b.energy ?? b.coherence ?? e ?? 0.5),
+    tension: clamp01(b.tension ?? b.stagnation ?? b.flux_trend ?? t ?? 0.5),
+    novelty: clamp01(b.novelty ?? b.reward ?? n ?? 0.5),
+  };
+}
+function extractCvinSignal(payload, params) {
+  const rcv = (payload && (payload.cvin ?? payload.cvIn)) ?? resolveParam(params, ['CVIN', 'cvin', 'cv_in']) ??
+    (payload && payload.nodeData && (payload.nodeData.cvin ?? payload.nodeData.cv_in));
+  let val = 0;
+  if (typeof rcv === 'number' && Number.isFinite(rcv)) val = Math.abs(rcv) > 1.5 ? rcv / 5.0 : rcv;
+  else if (typeof rcv === 'string' && rcv.trim()) { const x = Number(rcv); if (Number.isFinite(x)) val = Math.abs(x) > 1.5 ? x / 5.0 : x; }
+  else if (rcv && typeof rcv === 'object') val = Number(rcv.value ?? rcv.cv ?? rcv.level ?? 0) || 0;
+  val = Math.max(-1.5, Math.min(1.5, val));
+  const rg = (payload && (payload.cvinGate ?? payload.cvInGate)) ?? resolveParam(params, ['CVIN_GATE', 'cvin_gate', 'cvinGate']);
+  const gate = typeof rg === 'boolean' ? rg : typeof rg === 'number' ? rg > 0.5 :
+    typeof rg === 'string' ? ['1', 'true', 'on', 'high', 'gate'].includes(rg.trim().toLowerCase()) : Math.abs(val) > 0.72;
+  return { value: val, mag: Math.min(1.5, Math.abs(val)), gate };
+}
+
 
 export function createEngine({ audioCtx, out }) {
+  let lastCvinGate = false;
+  let lastGateHigh = false;
   let analysisRms = 0.0;
   let analysisPeak = 0.0;
 
@@ -204,6 +242,11 @@ export function createEngine({ audioCtx, out }) {
     const gateDecay = Math.exp(-invSr / 0.35);
     const masterScale = clamp(p.level, 0, 1) <= 0.01 ? 0.0 : Math.pow(clamp(p.level, 0, 1), 0.72) * 1.65;
 
+    let rmsAcc = 0;
+    let peakHold = 0;
+    const frames = len;
+    if (typeof analysisRms === 'undefined') var analysisRms = 0;
+    if (typeof analysisPeak === 'undefined') var analysisPeak = 0;
     for (let i = 0; i < len; i++) {
       phWave = (phWave + incWave) % TWO_PI;
       phSwirl = (phSwirl + incSwirl) % TWO_PI;
@@ -286,6 +329,8 @@ export function createEngine({ audioCtx, out }) {
       analysisPeak = clamp(Math.max(peakHold, analysisPeak * 0.92), 0, 0.90);
     }
   };
+
+  return {
     getTelemetry() {
       return {
         engine: 'water',
@@ -297,9 +342,12 @@ export function createEngine({ audioCtx, out }) {
         gateOut: 0,
       };
     },
-
-  return {
-    update({ now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5 }) {
+    update(payload = {}) {
+      const { now, f0 = 110, cv0 = 0, cv1 = 0, cv2 = 0, cv3 = 0, modAmt = 0.5 } = (payload || {});
+      const _brain = (typeof extractBrainInfluence === 'function') ? extractBrainInfluence(payload, payload) : null;
+      const _bEn = (_brain && _brain.active) ? ((_brain.energy - 0.5) * 0.35) : 0;
+      const _bTe = (_brain && _brain.active) ? ((_brain.tension - 0.5) * 0.30) : 0;
+      const _bNo = (_brain && _brain.active) ? ((_brain.novelty - 0.5) * 0.30) : 0;
       const { n0, n1, n2, n3 } = shapeCv({ now, cv0, cv1, cv2, cv3, modAmt });
       const fNorm = clamp((safe(f0, 110) - 45) / (660 - 45), 0, 1);
 

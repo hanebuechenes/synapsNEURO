@@ -92,8 +92,12 @@ function extractCvinSignal(payload = {}, params = {}) {
 
 // Air Engine – kontinuierlicher Windteppich + organische Böen, weites Stereo-Echo & Pausen
 export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
   let analysisRms = 0.0;
   let analysisPeak = 0.0;
+  let _tapAnalyser = null;
+  let _tapBuf = null;
 
   const shapeCv = createCvShaper({ slewSec: 0.65, depth: 0.55, maxLfoHz: 0.8 });
   const smoother = createParamSmoother(
@@ -282,6 +286,14 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   }
 
   masterGain.connect(out);
+  try {
+    if (typeof audioCtx !== 'undefined' && audioCtx && typeof audioCtx.createAnalyser === 'function') {
+      _tapAnalyser = audioCtx.createAnalyser();
+      _tapAnalyser.fftSize = 512;
+      _tapBuf = new Float32Array(_tapAnalyser.fftSize);
+      masterGain.connect(_tapAnalyser);
+    }
+  } catch (_) {}
 
   const t0 = audioCtx.currentTime;
   bedSrcL.start(t0, 0.2);
@@ -382,8 +394,27 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
   let eventTimer = randRange(0.5, 1.3);
   let pauseTimer = 0.0;
 
+  function _sampleAnalyser() {
+    if (!_tapAnalyser || !_tapBuf) return;
+    try {
+      _tapAnalyser.getFloatTimeDomainData(_tapBuf);
+      let sq = 0.0, pk = 0.0;
+      for (let i = 0; i < _tapBuf.length; i++) {
+        const v = _tapBuf[i] || 0;
+        if (Number.isFinite(v)) {
+          sq += v * v;
+          const a = Math.abs(v);
+          if (a > pk) pk = a;
+        }
+      }
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(sq / _tapBuf.length)));
+      analysisPeak = Math.min(1, Math.max(pk, analysisPeak * 0.92));
+    } catch (_) {}
+  }
+
   return {
     update(payload = {}) {
+      const gate = Boolean(payload && payload.gate);
       const {
         now = audioCtx.currentTime,
         f0 = 110,
@@ -441,6 +472,10 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
 
       smoother.step(dt, 0.08);
       const windNorm = clamp(smoother.get('windSpd') + 0.30 * n0 + cvin.mag * 0.20, 0, 1);
+      const gustImpNorm = normParam(params, ['GUST_IMP', 'gust_imp', 'gustImp'], 0.0);
+      if (gustImpNorm > 0.05) {
+        gustEnv = Math.max(gustEnv, clamp(0.35 + gustImpNorm * 0.65, 0.2, 1.0));
+      }
       const gustNorm = clamp(smoother.get('gustAmt') + 0.30 * n1 + (brain.active ? brain.tension * 0.15 : 0), 0, 1);
       const resoNorm = clamp(smoother.get('reso') + 0.25 * n2, 0, 1);
       const toneHz = clamp(smoother.get('toneHz') * (0.85 + 0.35 * n2), 120, 2200);
@@ -509,6 +544,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
         }
         eventTimer = randRange(0.9, 2.4);
       }
+          _sampleAnalyser();
     },
 
     onGate(payload = {}) {
@@ -555,6 +591,7 @@ export function createEngine({ audioCtx, out, makeNoiseBuffer }) {
     },
 
     destroy() {
+      try { if (_tapAnalyser) _tapAnalyser.disconnect(); } catch (_) {}
       for (const s of [bedSrcL, bedSrcR, modLfoL, modLfoR]) {
         try { s.stop(); s.disconnect(); } catch (_) {}
       }

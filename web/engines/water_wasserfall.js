@@ -1,7 +1,6 @@
 // Wasserfall: kraftvoller, breiter Fallstrom + Gischt-/Blasen-Sprudeln
 import { TWO_PI, clamp, softClip, lpCoeff, createRng, createBubbleBank, wrapStreamEngine } from './water_core.js';
 
-function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo)); }
 function resolveParam(params, keys) {
   if (!params || typeof params !== 'object') return undefined;
   for (const k of keys) if (k in params && params[k] != null && params[k] !== '') return params[k];
@@ -16,6 +15,19 @@ function extractBrainInfluence(payload, params) {
   const t = resolveParam(params, ['BRAIN_TENSION', 'brain_tension', 'stagnation']);
   const n = resolveParam(params, ['BRAIN_NOVELTY', 'brain_novelty', 'novelty']);
   const b = raw && typeof raw === 'object' ? raw : {};
+  function getTelemetry() {
+    if (_cnt > 0) {
+        analysisRms = Math.min(1, Math.max(0, Math.sqrt(_sq / _cnt)));
+        analysisPeak = Math.min(1, Math.max(_pkMax, analysisPeak * 0.92));
+        _sq = 0.0; _cnt = 0; _pkMax = 0.0;
+      }
+      return {
+      analysis: { rms: Number(Number(analysisRms || 0).toFixed(4)), peak: Number(Number(analysisPeak || 0).toFixed(4)) },
+      cvOut: Number(Math.max(-1, Math.min(1, Number(analysisRms || 0) * 2 - 1)).toFixed(4)),
+      gateOut: Number(analysisPeak || 0) > 0.45 ? 1 : 0,
+    };
+  }
+
   return {
     active: Boolean(raw || e !== undefined || t !== undefined || n !== undefined),
     energy: clamp(Number(b.energy ?? b.coherence ?? e ?? 0.5), 0, 1),
@@ -37,6 +49,15 @@ function extractCvinSignal(payload, params) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
+  let analysisRms = 0.0;
+  let _sq = 0.0;
+  let _cnt = 0;
+  let _pkMax = 0.0;
+  let analysisPeak = 0.0;
+  let lastCvinGate = false;
+  let lastGateHigh = false;
   const rng = createRng(0x55e6f708);
   const bank = createBubbleBank(14);
 
@@ -64,7 +85,15 @@ export function createEngine({ audioCtx, out }) {
     audioCtx,
     out,
     { slewSec: 0.35, depth: 0.42, maxLfoHz: 1.0 },
-    ({ n0, n1, n2, n3 }) => {
+    ({ n0, n1, n2, n3, brain = null }) => {
+      const brain = (typeof extractBrainInfluence === 'function') ? extractBrainInfluence(payload, payload) : null;
+      const _wCv0 = Number(resolveParam(payload, ['CV0_BIAS', 'cv0_bias', 'cv0Bias']) ?? 0) || 0;
+      const _wCv1 = Number(resolveParam(payload, ['CV1_BAND', 'cv1_band', 'cv1Band']) ?? 0) || 0;
+      const _wCv2 = Number(resolveParam(payload, ['CV2_SHIM', 'cv2_shim', 'cv2Shim']) ?? 0) || 0;
+      const _wSpc = Number(resolveParam(payload, ['SPACE', 'space']) ?? 50) || 50;
+      const _bEn = (brain && brain.active) ? ((brain.energy - 0.5) * 0.35) : 0;
+      const _bTe = (brain && brain.active) ? ((brain.tension - 0.5) * 0.30) : 0;
+      const _bNo = (brain && brain.active) ? ((brain.novelty - 0.5) * 0.30) : 0;
       p.power = clamp(0.30 + n0 * 0.65, 0.10, 0.98);
       p.spray = clamp(0.15 + n1 * 0.65, 0.05, 0.95);
       p.churn = clamp(0.20 + n2 * 0.60, 0.05, 0.90);
@@ -93,10 +122,33 @@ export function createEngine({ audioCtx, out }) {
       }
 
       bank.renderSample(invSr, bubOut);
-      const gain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
+      const _effLv = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : ((typeof p !== 'undefined' && p && typeof p.level === 'number') ? p.level : ((typeof cfg !== 'undefined' && cfg && cfg.level !== undefined) ? cfg.level : 0.72))));
+      const gain = (_effLv <= 0.005) ? 0.0 : (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
 
       chL[i] = softClip((bed * 0.92 + bubOut[0]) * gain, 0.90);
       chR[i] = softClip((bed * 1.08 + bubOut[1]) * gain, 0.90);
+      const _m = 0.5 * (chL[i] + chR[i]);
+      if (Number.isFinite(_m)) { _sq += _m * _m; _cnt++; }
+      const _pk = Math.max(Math.abs(chL[i] || 0), Math.abs(chR[i] || 0));
+      if (Number.isFinite(_pk) && _pk > _pkMax) _pkMax = _pk;
     }
   );
 }
+  // Block-RMS aus den letzten Samples aktualisieren
+  proc.onaudioprocess = ((origCb) => (ev) => {
+    if (typeof origCb === 'function') origCb(ev);
+    const l = ev.outputBuffer.getChannelData(0);
+    const r = ev.outputBuffer.getChannelData(1);
+    const n = l.length;
+    if (n > 0) {
+      let sq = 0, pk = 0;
+      for (let k = 0; k < n; k++) {
+        const m = 0.5 * (l[k] + r[k]);
+        if (Number.isFinite(m)) sq += m * m;
+        const a = Math.max(Math.abs(l[k] || 0), Math.abs(r[k] || 0));
+        if (Number.isFinite(a) && a > pk) pk = a;
+      }
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(sq / n)));
+      analysisPeak = Math.min(1, Math.max(pk, analysisPeak * 0.92));
+    }
+  })(proc.onaudioprocess);

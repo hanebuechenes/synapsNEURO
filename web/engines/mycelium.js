@@ -258,6 +258,37 @@ export function createEngine({ audioCtx, out }) {
   let networkWavePhase = rand01() * MY_TWO_PI;
   let orbitGlobalPhase = rand01() * MY_TWO_PI;
   let eventSamplesAcc = 0.0;
+
+  // Langsame biologische / physikalische LFO-Phasen (Turgor, Osmose, Anastomose, Humus-Drift)
+  let turgorPh = rand01() * MY_TWO_PI;
+  let osmosisPh = rand01() * MY_TWO_PI;
+  let anastomosisPh = rand01() * MY_TWO_PI;
+  let humusDriftPh = rand01() * MY_TWO_PI;
+
+  // 5 versetzte Netzwerk-LFOs für langsame, nicht-synchronisierte Mitten-/Raumbewegungen
+  const netLfoPh = [
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+  ];
+  const netOscPh = [
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+    rand01() * MY_TWO_PI,
+  ];
+  const netLp1 = [0.0, 0.0, 0.0, 0.0, 0.0];
+  const netLp2 = [0.0, 0.0, 0.0, 0.0, 0.0];
+
+  // Tiefer Kapillar-/Bodenstrom (sehr langsam, warm, ohne Schärfe)
+  let capSubPhA = rand01() * MY_TWO_PI;
+  let capSubPhB = rand01() * MY_TWO_PI;
+  let capLpL = 0.0;
+  let capLpR = 0.0;
+  let microFilmLp = 0.0;
   let nextEventSec = 0.45;
   let toxBurstEnv = 0.0;
 
@@ -269,13 +300,15 @@ export function createEngine({ audioCtx, out }) {
     const minSec = 0.06;
     const maxSec = 2.60;
 
+    const slowMacro = 0.5 + 0.5 * Math.sin(turgorPh);
+    const pauseFactor = 1.15 + 1.35 * slowMacro + 0.55 * (1.0 - toxicityNorm);
     let baseSec;
-    if (r < 0.28 + 0.25 * toxicityNorm) {
-      baseSec = minSec + rand01() * (0.42 - 0.18 * moistureNorm);
-    } else if (r < 0.72) {
-      baseSec = 0.22 + rand01() * (1.05 - 0.50 * moistureNorm);
+    if (r < 0.20 + 0.18 * toxicityNorm) {
+      baseSec = (0.28 + rand01() * (0.75 - 0.20 * moistureNorm)) * pauseFactor;
+    } else if (r < 0.68) {
+      baseSec = (0.85 + rand01() * (2.10 - 0.45 * moistureNorm)) * pauseFactor;
     } else {
-      baseSec = 0.75 + rand01() * (maxSec - 1.00 * moistureNorm);
+      baseSec = (2.10 + rand01() * 3.40) * pauseFactor;
     }
 
     const breathMod = clamp(0.60 + 0.65 * breathVal - 0.20 * waveVal, 0.25, 1.5);
@@ -501,7 +534,8 @@ export function createEngine({ audioCtx, out }) {
     const stereoNorm = clamp(smoother.get('stereo'), 0.0, 1.0);
     const orbitNorm = clamp(smoother.get('orbit3d'), 0.0, 1.0);
     const waveNorm = clamp(smoother.get('wavePulse'), 0.0, 1.0);
-    const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+    let levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
     const nextSeed = Math.max(1, Math.min(9999, Math.round(smoother.get('seed'))));
 
     if (nextSeed !== currentSeed) {
@@ -528,7 +562,7 @@ export function createEngine({ audioCtx, out }) {
     const echoFeedback = clamp(0.34 + spaceNorm * 0.44, 0.10, 0.78);
     const echoWet = spaceNorm * 0.68;
     const sporeEchoMul = 0.25 + sporeRmNorm * 1.50;
-    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
+    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 6.2;
     const apGain = 0.36;
 
     for (let i = 0; i < frames; i++) {
@@ -571,18 +605,18 @@ export function createEngine({ audioCtx, out }) {
         v.subPhase = wrapTwoPi(v.subPhase + MY_TWO_PI * (v.baseFreq * 0.5) * invSr);
 
         const instFreq = clamp(
-          v.baseFreq + modSig * v.baseFreq * 0.25 * v.fmIndex * v.env * (0.65 + 0.55 * waveVal * waveNorm),
-          40.0,
-          3600.0
+          v.baseFreq * (0.68 + 0.22 * moistureNorm) + modSig * v.baseFreq * 0.14 * v.fmIndex * v.env * (0.55 + 0.45 * waveVal * waveNorm),
+          36.0,
+          1850.0
         );
         v.carrierPhase = wrapTwoPi(v.carrierPhase + MY_TWO_PI * instFreq * invSr);
 
         const coreSig = Math.sin(v.carrierPhase);
-        const harmSig = Math.sin(v.overtonePhase + 0.35 * coreSig) * v.overtoneMix;
-        const subSig = Math.sin(v.subPhase) * 0.22 * (1.0 - 0.4 * toxicityNorm);
-        const rawVoice = (coreSig * (1.0 - 0.35 * v.overtoneMix) + harmSig + subSig) * v.env * v.amp * elevGain;
+        const harmSig = Math.sin(v.overtonePhase + 0.12 * coreSig) * (v.overtoneMix * 0.16);
+        const subSig = Math.sin(v.subPhase) * (0.52 + 0.30 * moistureNorm) * (1.0 - 0.20 * toxicityNorm);
+        const rawVoice = (coreSig * 0.58 + harmSig + subSig) * v.env * v.amp * elevGain * 0.85;
 
-        const lpCoeff = clamp(0.20 + 0.68 * v.brightness * v.env * (0.75 + 0.45 * breathVal), 0.10, 0.94);
+        const lpCoeff = clamp(0.018 + 0.075 * v.brightness * v.env * (0.40 + 0.45 * moistureNorm), 0.012, 0.11);
         v.lpState += lpCoeff * (rawVoice - v.lpState);
 
         dryL += v.lpState * (1.0 - panInst);
@@ -606,13 +640,13 @@ export function createEngine({ audioCtx, out }) {
         s.phase = wrapTwoPi(s.phase + MY_TWO_PI * s.freq * invSr);
         s.harmPhase = wrapTwoPi(s.harmPhase + MY_TWO_PI * (s.freq * 1.498) * invSr);
         const rawSpore = (Math.sin(s.phase) * 0.75 + Math.sin(s.harmPhase) * 0.25) * s.env * s.amp;
-        s.lpState += 0.48 * (rawSpore - s.lpState);
+        s.lpState += (0.025 + 0.030 * moistureNorm) * (rawSpore * 0.48 - s.lpState);
 
         const spL = s.lpState * (1.0 - panInst);
         const spR = s.lpState * panInst;
 
-        dryL += spL * 0.45;
-        dryR += spR * 0.45;
+        dryL += spL * 0.14;
+        dryR += spR * 0.14;
         sporeSendL += spL * sporeEchoMul;
         sporeSendR += spR * sporeEchoMul;
 
@@ -631,8 +665,9 @@ export function createEngine({ audioCtx, out }) {
       const eL = 0.65 * (echoBufL[r1L] || 0.0) + 0.35 * (echoBufL[r2L] || 0.0);
       const eR = 0.65 * (echoBufR[r1R] || 0.0) + 0.35 * (echoBufR[r2R] || 0.0);
 
-      echoLpL += 0.32 * (eL - echoLpL);
-      echoLpR += 0.32 * (eR - echoLpR);
+      const echoSoftA = clamp(0.065 + 0.065 * moistureNorm, 0.04, 0.16);
+      echoLpL += echoSoftA * (eL - echoLpL);
+      echoLpR += echoSoftA * (eR - echoLpR);
 
       echoHpL += 0.015 * (echoLpL - echoHpL);
       echoHpR += 0.015 * (echoLpR - echoHpR);
@@ -656,6 +691,82 @@ export function createEngine({ audioCtx, out }) {
       ap2R[ap2Idx] = a1R + apGain * fbR;
       ap2Idx = (ap2Idx + 1) % ap2Cap;
 
+      // Sehr langsame LFOs für Makro-Zeiträume (Turgor, Osmose, Anastomose, Humus-Drift)
+      turgorPh = wrapTwoPi(turgorPh + MY_TWO_PI * (0.014 + 0.020 * waveNorm) * invSr);
+      osmosisPh = wrapTwoPi(osmosisPh + MY_TWO_PI * (0.023 + 0.028 * moistureNorm) * invSr);
+      anastomosisPh = wrapTwoPi(anastomosisPh + MY_TWO_PI * (0.037 + 0.045 * fmNorm) * invSr);
+      humusDriftPh = wrapTwoPi(humusDriftPh + MY_TWO_PI * (0.009 + 0.015 * orbitNorm) * invSr);
+
+      const turgor = 0.5 + 0.5 * Math.sin(turgorPh);
+      const osmosis = 0.5 + 0.5 * Math.sin(osmosisPh + 1.1);
+      const anastomosis = 0.5 + 0.5 * Math.sin(anastomosisPh + 2.4);
+      const humusDrift = Math.sin(humusDriftPh);
+
+      // 1) Tiefe, langsame Kapillar-/Boden-Ebene (~33 Hz & ~49.5 Hz mit weichem Drift)
+      const capBaseHz = 33.0 * (0.85 + 0.25 * (1.0 - toxicityNorm * 0.4)) + humusDrift * 2.4;
+      const capHarmHz = capBaseHz * 1.5 + Math.sin(osmosisPh) * 1.3;
+      capSubPhA = wrapTwoPi(capSubPhA + MY_TWO_PI * capBaseHz * invSr);
+      capSubPhB = wrapTwoPi(capSubPhB + MY_TWO_PI * capHarmHz * invSr);
+
+      const capRaw = (
+        Math.sin(capSubPhA) * (0.58 + 0.22 * turgor) +
+        Math.sin(capSubPhB + 0.5 * Math.sin(anastomosisPh)) * (0.24 + 0.20 * osmosis)
+      ) * (0.38 + 0.26 * (0.6 * turgor + 0.4 * osmosis));
+
+      const capAlpha = clamp(MY_TWO_PI * (105.0 + 70.0 * moistureNorm) * invSr, 0.0015, 0.045);
+      const capPan = clamp(0.5 + 0.32 * Math.sin(humusDriftPh * 0.7 + orbitGlobalPhase * 0.35) * stereoNorm, 0.15, 0.85);
+      capLpL += capAlpha * (capRaw * (1.0 - capPan) * 1.35 - capLpL);
+      capLpR += capAlpha * (capRaw * capPan * 1.35 - capLpR);
+
+      // 2) Zarte feuchte Mikro-Tropfen / Substrat-Regung (sehr leise und weich gefiltert)
+      const dropRoll = rand01();
+      const dropRaw = dropRoll < (0.00018 + 0.00065 * moistureNorm * sporeNorm)
+        ? randSigned() * (0.12 + 0.14 * osmosis)
+        : 0.0;
+      microFilmLp += clamp(MY_TWO_PI * (240.0 + 180.0 * moistureNorm) * invSr, 0.005, 0.08) * (dropRaw - microFilmLp);
+
+      // 3) Asynchron vernetzte Mitten-Schicht ("pilziges Geflecht" im 3D-/Stereo-Raum)
+      let netL = microFilmLp * 0.35;
+      let netR = microFilmLp * 0.35;
+      const netRates = [0.029, 0.047, 0.073, 0.113, 0.167];
+      const netPitches = [128.0, 172.0, 224.0, 286.0, 358.0];
+
+      for (let n = 0; n < 5; n++) {
+        const neighborA = Math.sin(netLfoPh[(n + 1) % 5]);
+        const neighborB = Math.cos(netLfoPh[(n + 3) % 5]);
+        const coupling = 1.0 + (0.18 + 0.28 * fmNorm) * (0.55 * neighborA + 0.45 * neighborB);
+        const rateN = netRates[n] * (0.55 + 0.75 * orbitNorm + 0.35 * waveNorm) * coupling;
+        netLfoPh[n] = wrapTwoPi(netLfoPh[n] + MY_TWO_PI * rateN * invSr);
+
+        const envNode = Math.pow(0.5 + 0.5 * Math.sin(netLfoPh[n] + n * 1.256), 1.65);
+        const driftNode = 0.5 + 0.5 * Math.sin(netLfoPh[n] * 0.5 + osmosisPh + n * 0.7);
+        const freqN = clamp(
+          netPitches[n] * (0.78 + 0.34 * driftNode) * (0.88 + 0.18 * neighborA),
+          82.0,
+          560.0
+        );
+        netOscPh[n] = wrapTwoPi(netOscPh[n] + MY_TWO_PI * freqN * invSr);
+
+        // Weicher pilziger Körper: runder Grundton + sanfter Oktav-/Quinten-Schatten ohne Schärfe
+        const fBody = (
+          Math.sin(netOscPh[n]) * 0.76 +
+          Math.sin(netOscPh[n] * 1.5 + 0.35 * neighborB) * 0.24
+        ) * envNode * (0.25 + 0.55 * anastomosis);
+
+        const cutN = clamp(freqN * (1.1 + 0.55 * driftNode * (1.0 - 0.3 * moistureNorm)), 100.0, 680.0);
+        const aN = clamp(MY_TWO_PI * cutN * invSr, 0.002, 0.09);
+        netLp1[n] += aN * (fBody - netLp1[n]);
+        netLp2[n] += aN * (netLp1[n] - netLp2[n]);
+        const vNode = netLp2[n] * 1.25;
+
+        const azNode = ((n - 2) / 2.0) * 0.90 + Math.sin(netLfoPh[n] + orbitGlobalPhase * (0.5 + 0.18 * n)) * 0.45 * orbitNorm;
+        const panNode = clamp(0.5 + 0.45 * Math.sin(azNode) * stereoNorm, 0.06, 0.94);
+        netL += vNode * (1.0 - panNode);
+        netR += vNode * panNode;
+      }
+
+      dryL = dryL * 0.55 + capLpL + netL * 0.48;
+      dryR = dryR * 0.55 + capLpR + netR * 0.48;
       const inL = dryL + sporeSendL + (0.65 * fbL + 0.35 * fbR) * echoFeedback;
       const inR = dryR + sporeSendR + (0.65 * fbR + 0.35 * fbL) * echoFeedback;
 
@@ -666,8 +777,8 @@ export function createEngine({ audioCtx, out }) {
       const mixL = dryL + fbL * echoWet;
       const mixR = dryR + fbR * echoWet;
 
-      const sOutL = softLimit(mixL * outGain, 0.90);
-      const sOutR = softLimit(mixR * outGain, 0.90);
+      const sOutL = softLimit(mixL * outGain, 0.98);
+      const sOutR = softLimit(mixR * outGain, 0.98);
       outL[i] = sOutL;
       outR[i] = sOutR;
 
@@ -741,29 +852,12 @@ export function createEngine({ audioCtx, out }) {
       }
     },
     getTelemetry() {
-      let mycSum = 0;
-      let nutSum = 0;
-      for (let i = 0; i < GRID_CELLS; i++) {
-        mycSum += myceliumGrid[i];
-        nutSum += nutrientGrid[i];
-      }
-      const mycDensity = clamp(mycSum / (GRID_CELLS * 255), 0, 1);
-      const nutDensity = clamp(nutSum / (GRID_CELLS * 255), 0, 1);
-      const gateOut = (toxBurstEnv > 0.25 || mycDensity > 0.55) ? 1 : 0;
-      const cvOut = clamp((mycDensity - 0.35) * 1.4 + toxBurstEnv * 0.6, -1, 1);
+      const _r = Number(analysisRms || 0);
+      const _p = Number(analysisPeak || 0);
       return {
-        analysis: {
-          rms: Number(analysisRms.toFixed(4)),
-          peak: Number(analysisPeak.toFixed(4)),
-        },
-        engine: 'mycelium',
-        seed: currentSeed,
-        activeNodes: activeNodesCount,
-        mycDensity: Number(mycDensity.toFixed(4)),
-        nutDensity: Number(nutDensity.toFixed(4)),
-        toxBurst: Number(clamp(toxBurstEnv, 0, 1).toFixed(4)),
-        cvOut: Number(cvOut.toFixed(4)),
-        gateOut,
+        analysis: { rms: Number(_r.toFixed(4)), peak: Number(_p.toFixed(4)) },
+        cvOut: Number(Math.max(-1, Math.min(1, _r * 2 - 1)).toFixed(4)),
+        gateOut: _p > 0.45 ? 1 : 0,
       };
     },
     onAction(actionKey) {

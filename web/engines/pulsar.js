@@ -97,6 +97,10 @@ function extractCvinSignal(payload, params) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
   const sr = clamp(audioCtx.sampleRate || 48000, 8000, 192000);
   const invSr = 1.0 / sr;
   const shapeCv = createCvShaper({ slewSec: 0.025, depth: 0.35, maxLfoHz: 1.5 });
@@ -156,6 +160,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     const periodSec = 0.75 - spinNorm * 0.62;
     spinTimer += blockSec;
@@ -254,6 +259,7 @@ export function createEngine({ audioCtx, out }) {
       const space = normParam(params, ['SPACE', 'space'], 0.66);
       const stereoW = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.80);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.72) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1);
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({
         spinRt: clamp(spinRt + 0.30 * shaped.c0 + bEn * 0.25 + cvin.mag * 0.10, 0, 1),

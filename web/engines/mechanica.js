@@ -118,6 +118,14 @@ function extractCvinSignal(payload, params) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+  let _tapAnalyser = null;
+  let _tapBuf = null;
+  let lastCvinGate = false;
+  let lastGateHigh = false;
   const hasStereo = typeof audioCtx.createStereoPanner === 'function';
   const shapeCv = createCvShaper({ slewSec: 2.5, depth: 0.12, maxLfoHz: 0.08 });
 
@@ -253,6 +261,14 @@ export function createEngine({ audioCtx, out }) {
 
   softClipper.connect(masterGain);
   masterGain.connect(out || audioCtx.destination);
+  try {
+    if (typeof audioCtx !== 'undefined' && audioCtx && typeof audioCtx.createAnalyser === 'function') {
+      _tapAnalyser = audioCtx.createAnalyser();
+      _tapAnalyser.fftSize = 512;
+      _tapBuf = new Float32Array(_tapAnalyser.fftSize);
+      masterGain.connect(_tapAnalyser);
+    }
+  } catch (_) {}
 
   const tStart = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
 
@@ -500,8 +516,29 @@ export function createEngine({ audioCtx, out }) {
   let lastCtxTime = Number.isFinite(audioCtx.currentTime) ? audioCtx.currentTime : 0;
   let lastGate = false;
 
+  function _sampleAnalyser() {
+    if (!_tapAnalyser || !_tapBuf) return;
+    try {
+      _tapAnalyser.getFloatTimeDomainData(_tapBuf);
+      let sq = 0.0, pk = 0.0;
+      for (let i = 0; i < _tapBuf.length; i++) {
+        const v = _tapBuf[i] || 0;
+        if (Number.isFinite(v)) {
+          sq += v * v;
+          const a = Math.abs(v);
+          if (a > pk) pk = a;
+        }
+      }
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(sq / _tapBuf.length)));
+      analysisPeak = Math.min(1, Math.max(pk, analysisPeak * 0.92));
+    } catch (_) {}
+  }
+
   return {
     update(payload = {}) {
+      const _p = (payload && typeof payload.params === 'object' && payload.params) || {};
+      const _brain = extractBrainInfluence(payload, _p);
+      const _cvin = extractCvinSignal(payload, _p);
       const params = payload.params || payload;
       if (audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
         audioCtx.resume().catch(() => {});
@@ -535,18 +572,21 @@ export function createEngine({ audioCtx, out }) {
         320
       );
 
+      const tickBpmNorm = (numParam(params, ['TICK_BPM', 'tick_bpm', 'tickBpm'], 20, 240, 120) - 20) / 220;
       const tempo = clamp(
-        normParam(params, ['TEMPO', 'tempo', 'PULSE_RT', 'pulse_rt', 'pace', 'PACE'], 0.48) + 0.08 * (shaped.n1 - 0.5),
+        normParam(params, ['TEMPO', 'tempo', 'PULSE_RT', 'pulse_rt', 'pace', 'PACE'], 0.25 + 0.65 * tickBpmNorm) + 0.08 * (shaped.n1 - 0.5),
         0.05,
         1.0
       );
+      const gearNorm = (numParam(params, ['GEAR_HZ', 'gear_hz', 'gearHz'], 0.2, 40, 4.0) - 0.2) / 39.8;
       const mechanics = clamp(
-        normParam(params, ['MECHANICS', 'mechanics', 'GROWTH', 'growth', 'GEAR_RATIO', 'gear_ratio'], 0.64) + 0.08 * (shaped.n2 - 0.5),
+        normParam(params, ['MECHANICS', 'mechanics', 'GROWTH', 'growth', 'GEAR_RATIO', 'gear_ratio'], 0.20 + 0.70 * gearNorm) + 0.08 * (shaped.n2 - 0.5),
         0.05,
         1.0
       );
+      const bounceNorm = normParam(params, ['BOUNCE', 'bounce'], 0.62);
       const percussion = clamp(
-        normParam(params, ['PERCUSSION', 'percussion', 'WOOD_CRACK', 'wood_crack', 'IMPULSE', 'impulse'], 0.62) + 0.08 * (shaped.n3 - 0.5),
+        normParam(params, ['PERCUSSION', 'percussion', 'WOOD_CRACK', 'wood_crack', 'IMPULSE', 'impulse'], bounceNorm) + 0.08 * (shaped.n3 - 0.5),
         0.0,
         1.0
       );
@@ -555,8 +595,9 @@ export function createEngine({ audioCtx, out }) {
         0.0,
         1.0
       );
+      const steamNorm = normParam(params, ['STEAM', 'steam'], 0.50);
       const warmth = clamp(
-        normParam(params, ['WARMTH', 'warmth', 'CHAMBER_LP', 'chamber_lp'], 0.65),
+        normParam(params, ['WARMTH', 'warmth', 'CHAMBER_LP', 'chamber_lp'], 0.20 + 0.70 * steamNorm),
         0.1,
         1.0
       );
@@ -570,6 +611,7 @@ export function createEngine({ audioCtx, out }) {
         0.0,
         1.0
       );
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({
         tempo,
@@ -680,6 +722,7 @@ export function createEngine({ audioCtx, out }) {
           ss.timerSec = Math.max(0.40, avgSpringSec * (0.55 + rand01() * 1.15));
         }
       }
+          _sampleAnalyser();
     },
 
     onAction(actionKey, payload = {}) {
@@ -707,25 +750,18 @@ export function createEngine({ audioCtx, out }) {
     onGate(payload = {}) {
       this.onAction('CELL_STIR', payload);
     },
-
     getTelemetry() {
-      const activeRms = clamp((sLevel <= 0.005 ? 0 : sLevel * (0.22 + 0.35 * sMech + 0.25 * sPerc)), 0, 1);
-      const activePeak = clamp((sLevel <= 0.005 ? 0 : Math.min(0.90, activeRms * 1.45)), 0, 0.90);
+      const _r = Number(analysisRms || 0);
+      const _p = Number(analysisPeak || 0);
       return {
-        engine: 'mechanica',
-        pulseVoices: NUM_PULSE_VOICES,
-        tickSlots: NUM_TICK_SLOTS,
-        metalSlots: NUM_METAL_SLOTS,
-        springSlots: NUM_SPRING_SLOTS,
-        totalVoices: NUM_PULSE_VOICES + NUM_TICK_SLOTS + NUM_METAL_SLOTS + NUM_SPRING_SLOTS,
-        analysis: {
-          rms: Number(activeRms.toFixed(4)),
-          peak: Number(activePeak.toFixed(4)),
-        },
+        analysis: { rms: Number(_r.toFixed(4)), peak: Number(_p.toFixed(4)) },
+        cvOut: Number(Math.max(-1, Math.min(1, _r * 2 - 1)).toFixed(4)),
+        gateOut: _p > 0.45 ? 1 : 0,
       };
     },
 
     destroy() {
+      try { if (_tapAnalyser) _tapAnalyser.disconnect(); } catch (_) {}
       for (const pv of pulseVoices) {
         try { pv.osc.stop(); } catch (_) {}
         for (const n of [pv.osc, pv.bp, pv.gain, pv.panner]) {

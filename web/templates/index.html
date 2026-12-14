@@ -131,7 +131,7 @@
       border-radius: 8px;
       font-size: 0.82rem;
     }
-    .cv-row { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem; margin: 4px 0; color: #cbd5e1; }
+    .cv-row { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem; margin: 4px 0; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
     .meter { height: 6px; background: #0c1015; border-radius: 999px; overflow: hidden; margin: 8px 0; }
     .meter > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.25s ease; }
     button, input, select {
@@ -1061,6 +1061,9 @@
     }
     async function ensureNodeAudio(nid, engineName) {
       if (!audioCtx || !sumBus) return;
+      if (String(nid || '').toLowerCase().startsWith('synapspi_')) return;
+      const nObj = (latestStatus && latestStatus.nodes && latestStatus.nodes[nid]) || (window.lastNodesCache && window.lastNodesCache[nid]) || null;
+      if (typeof isEspAudioNode === 'function' && !isEspAudioNode(nObj && nObj.role, nid)) return;
       const existing = nodeAudioMap[nid];
       if (existing && existing.engineName === engineName && existing.inst) return;
 
@@ -1692,7 +1695,9 @@
           }
         } catch (_) {}
       }
-      if (audioCtx && audioCtx.state === 'running') {
+      const nMeta = (latestStatus && latestStatus.nodes && latestStatus.nodes[nodeId]) || (window.lastNodesCache && window.lastNodesCache[nodeId]) || null;
+      const isEsp = (typeof isEspAudioNode === 'function') ? isEspAudioNode(nMeta && nMeta.role, nodeId) : !String(nodeId || '').toLowerCase().startsWith('synapspi_');
+      if (isEsp && audioCtx && audioCtx.state === 'running') {
         await ensureNodeAudio(nodeId, engineName);
       }
       if (typeof refresh === 'function') await refresh();
@@ -2255,10 +2260,10 @@
           ${engineBlock}
           <div style="font-size:0.82rem; color:var(--muted);">Energie: ${(n.energy || 0).toFixed(3)} · GateOut: ${n.gate_out}</div>
           <div class="meter"><div style="width:${ePct.toFixed(1)}%;"></div></div>
-          <div class="cv-row">CV Out: [${(Array.isArray(n.cv_out) ? n.cv_out : []).map(v => Number(v || 0).toFixed(2)).join(', ')}]</div>
-          <div class="cv-row">CV In:  [${(Array.isArray(n.cv_in) ? n.cv_in : []).map(v => Number(v || 0).toFixed(2)).join(', ')}]</div>
+          <div class="cv-row">CV Out: [${(Array.isArray(n.cv_out) ? n.cv_out : []).map(v => Number(v || 0).toFixed(2)).join(' ')}]</div>
+          <div class="cv-row">CV In:  [${(Array.isArray(n.cv_in) ? n.cv_in : []).map(v => Number(v || 0).toFixed(2)).join(' ')}]</div>
         `;
-        const bottomParamsHtml = buildBottomParamsHtml(nid, currentEng, isRes);
+        const bottomParamsHtml = buildBottomParamsHtml(nid, currentEng, isRes || (!hasEngine && !isPiNode(nid)));
         div.innerHTML = div.innerHTML + bottomParamsHtml;
         container.appendChild(div);
   }
@@ -2267,6 +2272,21 @@
     }
 
     const NODE_PARAM_DEFS = {
+      bio_lfo_bank: [
+        { key: 'RATE_SCALE', label: 'RATE_SCALE', unit: '%', min: 10, max: 300, step: 5, def: 100 },
+        { key: 'JITTER',     label: 'JITTER',     unit: '%', min: 0,  max: 100, step: 2, def: 35 },
+        { key: 'HARMONIC',   label: 'HARMONIC',   unit: '%', min: 0,  max: 100, step: 2, def: 25 }
+      ],
+      euclid_bio_gate: [
+        { key: 'MUTATE_PROB', label: 'MUTATE_PROB', unit: '%', min: 2, max: 65, step: 1, def: 18 },
+        { key: 'STEPS',       label: 'STEPS',       unit: '',  min: 4, max: 16, step: 1, def: 16 },
+        { key: 'PULSE_TRIG',  label: 'PULSE_TRIG',  unit: 'TRG', action: true }
+      ],
+      markov_drift_cv: [
+        { key: 'DRIFT_AMT', label: 'DRIFT_AMT', unit: '%', min: 0, max: 100, step: 2, def: 45 },
+        { key: 'SLEW_RATE', label: 'SLEW_RATE', unit: '%', min: 5, max: 100, step: 5, def: 40 },
+        { key: 'STEP_TRIG', label: 'STEP_TRIG', unit: 'TRG', action: true }
+      ],
       quantum_radio: [
         { key: 'TUNING',   label: 'TUNING',   unit: '%',   min: 0, max: 100, step: 1, def: 36 },
         { key: 'FADING',   label: 'FADING',   unit: '%',   min: 0, max: 100, step: 2, def: 54 },
@@ -2816,7 +2836,7 @@
         { key: 'SEED',       label: 'SEED',       unit: '',   min: 1,   max: 9999, step: 1, def: 110 },
         { key: 'SPORE_BR',   label: 'SPORE_BR',   unit: 'TRG', action: true }
       ],
-      tibetian_bowls: [
+      tibetan_bowls: [
         { key: 'BASE_HZ',   label: 'BASE_HZ',   unit: 'Hz',    min: 65,  max: 440, step: 2, def: 144 },
         { key: 'RIM_RUB',   label: 'RIM_RUB',   unit: '%',     min: 0,   max: 100, step: 2, def: 45 },
         { key: 'MALLET',    label: 'MALLET',    unit: '%',     min: 0,   max: 100, step: 2, def: 52 },
@@ -2938,6 +2958,15 @@
       nodeParamStore[nid][engineName][key] = numVal;
       try { localStorage.setItem(NODE_PARAMS_STORAGE_KEY, JSON.stringify(nodeParamStore)); } catch (_) {}
       try {
+        fetch('/api/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            node_params: { [nid]: { [engineName]: { [key]: numVal } } }
+          })
+        }).catch(() => {});
+      } catch (_) {}
+      try {
         let entry = (typeof nodeAudioMap === 'object' && nodeAudioMap) ? nodeAudioMap[nid] : null;
         if (!entry || !entry.inst) {
           const targetEng = String(engineName || '').toLowerCase();
@@ -3058,11 +3087,18 @@
       if (panelEl) panelEl.style.display = isOpenNow ? 'block' : 'none';
       if (btnEl) {
         const cnt = btnEl.dataset.paramCount || '';
-        btnEl.textContent = isOpenNow ? '▾ Menü ausblenden' : `▸ ESP-Menü${cnt ? ' (' + cnt + ')' : ''}`;
+        btnEl.textContent = isOpenNow ? '▾ Menü ausblenden' : `▸ ${paramMenuTitle(nid, cnt ? '(' + cnt + ')' : '')}`;
       }
       if (resetEl) resetEl.style.display = isOpenNow ? 'inline-block' : 'none';
     }
 
+    function isPiNode(nid) {
+      return String(nid || '').toLowerCase().startsWith('synapspi_');
+    }
+    function paramMenuTitle(nid, cntText = '') {
+      const prefix = isPiNode(nid) ? 'PI-Menü' : 'ESP-Menü';
+      return `${prefix}${cntText ? ' ' + cntText : ''}`;
+    }
     function buildBottomParamsHtml(nid, engName, isRes) {
       if (isRes) return '';
       const defs = getParamDefsForEngine(engName);
@@ -3097,7 +3133,7 @@
         <div style="margin-top:8px; padding-top:6px; border-top:1px solid #223044;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
             <button id="pbtn_${nid}" type="button" class="secondary" data-param-count="${defs.length}" style="padding:3px 8px; font-size:0.75rem;" onclick="toggleNodeParamPanel('${nid}')">
-              ${isOpen ? '▾ Menü ausblenden' : '▸ ESP-Menü (' + defs.length + ')'}
+              ${isOpen ? '▾ Menü ausblenden' : '▸ ' + paramMenuTitle(nid, '(' + defs.length + ')')}
             </button>
             <button id="preset_${nid}" type="button" class="secondary" style="display:${isOpen ? 'inline-block' : 'none'}; padding:3px 7px; font-size:0.72rem;" onclick="resetNodeEngineParams('${nid}', '${engName}')">Reset</button>
           </div>
@@ -4125,7 +4161,7 @@ const BRAIN_ENGINE_ACTION_MAP = {
   botanica: 'SPORE_TRG',
   cantor_gitter: 'SPLIT_TRG',
   electronic: 'PULSE_TRG',
-  tibetian_bowls: 'STRIKE_TRG',
+  tibetan_bowls: 'STRIKE_TRG',
   techno_drum: 'KICK_TRG',
   solaris: 'WARP_JMP',
   cymatics: 'STRIKE',
@@ -4154,7 +4190,20 @@ const BRAIN_ENGINE_ACTION_MAP = {
   quantum_radio: 'PING',
   resonator: 'PLUCK',
   spektral_streuung: 'SCAT_TRG',
-  tibetan_bowls: 'STRIKE'
+  tibetan_bowls: 'STRIKE',
+  schumann: 'FLARE',
+  stochastik_regen: 'SQUALL',
+  subterranea: 'DRIP_TRG',
+  tectonic: 'QUAKE_TRG',
+  zeta: 'RESEED',
+  bio_lfo_bank: 'RATE_SCALE',
+  euclid_bio_gate: 'PULSE_TRIG',
+  markov_drift_cv: 'STEP_TRIG',
+  water_bach: 'FLOW_HZ',
+  water_meer: 'WAVE_PULSE',
+  water_regen: 'DENSITY',
+  water_tropfen: 'DRIP_RT',
+  water_wasserfall: 'SURGE_TRG'
 };
 const BRAIN_PARAM_BOOSTS = {
   fill: {
@@ -4172,7 +4221,7 @@ const BRAIN_PARAM_BOOSTS = {
     cantor_gitter:  { GRID_HZ: 15, ECHO_FB: 12 },
     electronic:     { RATE_HZ: 16, FOLD_AMT: 14 },
     techno_drum:    { HAT_OPEN: 18, GROOVE_DYN: 15 },
-    tibetian_bowls: { STRIKE_RATE: 15, BEATING_AMT: 12 },
+    tibetan_bowls: { STRIKE_RATE: 15, BEATING_AMT: 12 },
     membran_feld:   { IMPULSE: 16, TENSION: 14, SPACE: 12, STEREO_W: 10 },
     chaos_lab:      { CHAOS_RT: 16, FOLD_DRV: 14, NOISE_LV: 12, RESO_FB: 10 },
     chrono_drift:   { TEMPO_HZ: 2.2, DRIFT_AMT: 16, SUB_MIX: 12, ECHO_FB: 10 },
@@ -4214,7 +4263,7 @@ const BRAIN_PARAM_BOOSTS = {
     cantor_gitter:  { TONE_LP: 16, SPACE: 18, DEEP_TAIL: 14 },
     electronic:     { CUTOFF_HZ: 18, SPACE: 16, FEEDBACK: 12 },
     techno_drum:    { CUTOFF_HZ: 16, SPACE: 16, DRIVE_AMT: 12 },
-    tibetian_bowls: { TONE_LP: 16, ROOM_SPACE: 18, SUSTAIN_SEC: 14 },
+    tibetan_bowls: { TONE_LP: 16, ROOM_SPACE: 18, SUSTAIN_SEC: 14 },
     membran_feld:   { SPACE: 16, STEREO_W: 14, DAMPING: -10, LEVEL: -4 },
     chaos_lab:      { SPACE: 16, DEEP_ROOM: 14, CUTOFF: 12, LEVEL: -4 },
     chrono_drift:   { SPACE: 16, STEREO_W: 14, TONE_LP: 450, LEVEL: -4 },
@@ -4365,17 +4414,34 @@ function syncEngineParamSliderUi(nid, key, val) {
 
 function applyBrainEventParamMod(nid, engName, evType, intensity, params) {
   if (typeof setNodeEngineParam !== 'function' || typeof getParamDefsForEngine !== 'function') return;
-  const canonEng = (typeof resolveEngineKey === 'function')
+  let canonEng = (typeof resolveEngineKey === 'function')
     ? String(resolveEngineKey(engName) || engName || '').toLowerCase()
     : String(engName || '').toLowerCase();
-  const boostMap = (BRAIN_PARAM_BOOSTS[evType] && (BRAIN_PARAM_BOOSTS[evType][canonEng] || BRAIN_PARAM_BOOSTS[evType][engName])) || null;
-  if (!boostMap) return;
+  if (canonEng === 'tibetian_bowls') canonEng = 'tibetan_bowls';
   const defs = getParamDefsForEngine(canonEng) || [];
+  if (!defs.length) return;
   const defByKey = Object.fromEntries(defs.filter(d => d && !d.action).map(d => [d.key, d]));
+  const explicitBoostMap = (BRAIN_PARAM_BOOSTS[evType] && (BRAIN_PARAM_BOOSTS[evType][canonEng] || BRAIN_PARAM_BOOSTS[evType][engName])) || null;
   const scale = Math.max(0.2, Math.min(1.15, intensity));
   const nowMs = performance.now();
   const manualMap = window.__manualSliderTs || {};
-  for (const [k, delta] of Object.entries(boostMap)) {
+
+  // Explizite Boosts + sanfter Fallback über alle Slider der aktiven ESP/PI-Engine
+  const effectiveMap = { ...(explicitBoostMap || {}) };
+  const evSign = (evType === 'calm' || evType === 'dampen' || evType === 'ground') ? -1 : 1;
+  const evHash = Array.from(`${canonEng}:${evType}`).reduce((acc, ch) => ((acc * 31 + ch.charCodeAt(0)) >>> 0), 7);
+  let idx = 0;
+  for (const [k, def] of Object.entries(defByKey)) {
+    if (Object.prototype.hasOwnProperty.call(effectiveMap, k)) continue;
+    const minV = Number.isFinite(Number(def.min)) ? Number(def.min) : 0;
+    const maxV = Number.isFinite(Number(def.max)) ? Number(def.max) : 100;
+    const span = Math.max(1, maxV - minV);
+    const dir = (((evHash + idx * 17) % 3) === 0 ? -1 : 1) * evSign;
+    effectiveMap[k] = dir * span * 0.06;
+    idx += 1;
+  }
+
+  for (const [k, delta] of Object.entries(effectiveMap)) {
     const def = defByKey[k];
     if (!def) continue;
     const slider = document.getElementById(`pslider_${nid}_${k}`);
@@ -5188,6 +5254,264 @@ setInterval(sbRefresh, 3500);
   document.addEventListener('DOMContentLoaded', () => setTimeout(refreshEngineMenus, 300));
 })();
 </script>
+
+
+<!-- SYNAPS_BIO_AGING_UI_START -->
+<script>
+(() => {
+  if (window.__synapsBioAgingUiInit) return;
+  window.__synapsBioAgingUiInit = true;
+
+  let __bioAgingDirty = false;
+  let __bioAgingTimer = null;
+
+  function ensureBioAgingPanelMounted() {
+    if (document.getElementById('bioAgingPanel')) return true;
+    const mutEl = document.getElementById('bioMutationsLog');
+    const host = mutEl ? mutEl.parentElement : document.body;
+    if (!host) return false;
+
+    const panel = document.createElement('div');
+    panel.id = 'bioAgingPanel';
+    panel.style.cssText = 'margin:8px 0;padding:8px 10px;border:1px solid #334155;border-radius:6px;background:#0f172a;font-family:monospace;font-size:12px;';
+
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;';
+    const title = document.createElement('strong');
+    title.textContent = 'Zell-Performance & Brain-Alterung';
+    const togLabel = document.createElement('label');
+    togLabel.style.cssText = 'display:flex;align-items:center;gap:6px;cursor:pointer;';
+    const tog = document.createElement('input');
+    tog.type = 'checkbox';
+    tog.id = 'bioBrainAgingToggle';
+    tog.checked = true;
+    const togText = document.createElement('span');
+    togText.textContent = 'Brain steuert Alterung';
+    togLabel.appendChild(tog);
+    togLabel.appendChild(togText);
+    header.appendChild(title);
+    header.appendChild(togLabel);
+
+    const slidersGrid = document.createElement('div');
+    slidersGrid.style.cssText = 'display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:10px;margin-bottom:8px;';
+
+    function makeSlider(idInp, idVal, labelText, min, max, step, defVal) {
+      const lbl = document.createElement('label');
+      lbl.style.cssText = 'display:flex;flex-direction:column;gap:3px;';
+      const top = document.createElement('span');
+      top.textContent = labelText + ': ';
+      const strong = document.createElement('strong');
+      strong.id = idVal;
+      strong.textContent = Number(defVal).toFixed(2);
+      top.appendChild(strong);
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.id = idInp;
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = String(step);
+      inp.value = String(defVal);
+      lbl.appendChild(top);
+      lbl.appendChild(inp);
+      return lbl;
+    }
+
+    slidersGrid.appendChild(makeSlider('bioInpPressure', 'bioValPressure', 'Aging Pressure', 0.40, 2.20, 0.05, 1.00));
+    slidersGrid.appendChild(makeSlider('bioInpLongevity', 'bioValLongevity', 'Longevity Bias', 1.10, 2.20, 0.05, 1.25));
+    slidersGrid.appendChild(makeSlider('bioInpSelectivity', 'bioValSelectivity', 'Survival Selectivity', 0.00, 1.00, 0.05, 0.65));
+
+    const grid = document.createElement('div');
+    grid.id = 'bioNodeMetricsGrid';
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px;';
+
+    panel.appendChild(header);
+    panel.appendChild(slidersGrid);
+    panel.appendChild(grid);
+
+    if (mutEl && mutEl.parentElement === host) {
+      host.insertBefore(panel, mutEl);
+    } else {
+      host.prepend(panel);
+    }
+
+    ['bioInpPressure', 'bioInpLongevity', 'bioInpSelectivity', 'bioBrainAgingToggle'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', scheduleBrainAgingPush);
+        el.addEventListener('change', scheduleBrainAgingPush);
+      }
+    });
+    return true;
+  }
+
+  function calcNodeAgingPreview(node, bio, cfg) {
+    const tol = Math.max(0.02, Number(cfg && cfg.energy_tolerance != null ? cfg.energy_tolerance : 0.22));
+    const pressure = Number(cfg && cfg.aging_pressure != null ? cfg.aging_pressure : 1.0);
+    const selectivity = Number(cfg && cfg.survival_selectivity != null ? cfg.survival_selectivity : 0.65);
+
+    const energy = Number(node && node.energy != null ? node.energy : 0);
+    const targetE = Number((node && (node.target_energy != null ? node.target_energy : (node.cfg && node.cfg.target_energy))) != null
+      ? (node.target_energy != null ? node.target_energy : node.cfg.target_energy)
+      : 0.32);
+    const err = Math.abs(energy - targetE) / tol;
+    const energyPerf = Math.max(0, Math.min(1, 1 - 0.65 * err));
+
+    const cvArr = Array.isArray(node && node.cv_out) ? node.cv_out : [];
+    const cvMean = cvArr.length ? (cvArr.reduce((a, b) => a + Math.abs(Number(b || 0)), 0) / cvArr.length) : 0;
+    const sigPerf = Math.max(0, Math.min(1, ((node && node.gate_out) ? 0.6 : 0) + 0.5 * cvMean));
+
+    const perfScore = Math.max(0, Math.min(1, 0.72 * energyPerf + 0.28 * sigPerf));
+    const perfDelta = (perfScore - 0.5) * 2.0;
+    const agingMult = Math.max(0.35, Math.min(3.0, (1.15 - (0.45 + 0.35 * selectivity) * perfDelta) * pressure));
+
+    return {
+      perfScore: perfScore,
+      agingMult: agingMult,
+      ageSec: Number(bio && bio.age_sec != null ? bio.age_sec : 0),
+      maxLife: Number((bio && bio.max_lifespan_sec != null ? bio.max_lifespan_sec : (cfg && cfg.default_max_lifespan_sec)) != null
+        ? (bio && bio.max_lifespan_sec != null ? bio.max_lifespan_sec : cfg.default_max_lifespan_sec)
+        : 150),
+      viability: Number(bio && bio.viability != null ? bio.viability : 1),
+      gen: Number(bio && bio.generation != null ? bio.generation : 1),
+    };
+  }
+
+  async function pushBrainAgingSettings() {
+    __bioAgingDirty = false;
+    const pressure = parseFloat((document.getElementById('bioInpPressure') && document.getElementById('bioInpPressure').value) || '1.0');
+    const longevity = parseFloat((document.getElementById('bioInpLongevity') && document.getElementById('bioInpLongevity').value) || '1.25');
+    const selectivity = parseFloat((document.getElementById('bioInpSelectivity') && document.getElementById('bioInpSelectivity').value) || '0.65');
+    const tog = document.getElementById('bioBrainAgingToggle');
+    const enabled = tog ? Boolean(tog.checked) : true;
+
+    await fetch('/api/bio/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        brain_controls_aging: enabled,
+        aging_pressure: pressure,
+        perf_longevity_bias: longevity,
+        perf_lifespan_bonus_max: longevity,
+        survival_selectivity: selectivity,
+      }),
+    });
+  }
+
+  function scheduleBrainAgingPush() {
+    __bioAgingDirty = true;
+    const p = parseFloat((document.getElementById('bioInpPressure') && document.getElementById('bioInpPressure').value) || '1.0');
+    const l = parseFloat((document.getElementById('bioInpLongevity') && document.getElementById('bioInpLongevity').value) || '1.25');
+    const s = parseFloat((document.getElementById('bioInpSelectivity') && document.getElementById('bioInpSelectivity').value) || '0.65');
+    const vp = document.getElementById('bioValPressure');
+    const vl = document.getElementById('bioValLongevity');
+    const vs = document.getElementById('bioValSelectivity');
+    if (vp) vp.textContent = p.toFixed(2);
+    if (vl) vl.textContent = l.toFixed(2);
+    if (vs) vs.textContent = s.toFixed(2);
+
+    clearTimeout(__bioAgingTimer);
+    __bioAgingTimer = setTimeout(() => { pushBrainAgingSettings().catch(() => {}); }, 180);
+  }
+
+  window.renderBioAgingUI = function renderBioAgingUI(statusData) {
+    if (!statusData || typeof statusData !== 'object') return;
+    if (!ensureBioAgingPanelMounted()) return;
+
+    const cfg = statusData.bio_config || {};
+    const bState = (statusData.brain && statusData.brain.brain_state) || statusData.brain_state || {};
+
+    const pressure = Number(bState.aging_pressure != null ? bState.aging_pressure : (cfg.aging_pressure != null ? cfg.aging_pressure : 1.0));
+    const longevity = Number(bState.perf_longevity_bias != null ? bState.perf_longevity_bias : (cfg.perf_longevity_bias != null ? cfg.perf_longevity_bias : (cfg.perf_lifespan_bonus_max != null ? cfg.perf_lifespan_bonus_max : 1.25)));
+    const selectivity = Number(bState.survival_selectivity != null ? bState.survival_selectivity : (cfg.survival_selectivity != null ? cfg.survival_selectivity : 0.65));
+
+    if (!__bioAgingDirty) {
+      const inpP = document.getElementById('bioInpPressure');
+      const inpL = document.getElementById('bioInpLongevity');
+      const inpS = document.getElementById('bioInpSelectivity');
+      const tog = document.getElementById('bioBrainAgingToggle');
+      if (inpP && document.activeElement !== inpP) inpP.value = pressure.toFixed(2);
+      if (inpL && document.activeElement !== inpL) inpL.value = longevity.toFixed(2);
+      if (inpS && document.activeElement !== inpS) inpS.value = selectivity.toFixed(2);
+      if (tog && document.activeElement !== tog) tog.checked = cfg.brain_controls_aging !== false;
+    }
+
+    const vp = document.getElementById('bioValPressure');
+    const vl = document.getElementById('bioValLongevity');
+    const vs = document.getElementById('bioValSelectivity');
+    if (vp) vp.textContent = pressure.toFixed(2);
+    if (vl) vl.textContent = longevity.toFixed(2);
+    if (vs) vs.textContent = selectivity.toFixed(2);
+
+    const grid = document.getElementById('bioNodeMetricsGrid');
+    if (!grid) return;
+
+    const entries = Object.entries(statusData.nodes || {});
+    grid.textContent = '';
+    if (!entries.length) {
+      const empty = document.createElement('div');
+      empty.style.opacity = '0.7';
+      empty.textContent = 'Keine Knoten im Status.';
+      grid.appendChild(empty);
+      return;
+    }
+
+    entries.forEach(([nid, node]) => {
+      const bio = (node && node.bio) || {};
+      const m = calcNodeAgingPreview(node, bio, cfg);
+      const card = document.createElement('div');
+      card.style.cssText = 'padding:7px 8px;border:1px solid #1e293b;border-radius:5px;background:#020617;';
+
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;margin-bottom:3px;';
+      const idEl = document.createElement('strong');
+      idEl.textContent = nid;
+      const metaEl = document.createElement('span');
+      metaEl.textContent = 'G' + m.gen + ' · ' + ((node && node.engine) || '-');
+      top.appendChild(idEl);
+      top.appendChild(metaEl);
+
+      const line1 = document.createElement('div');
+      line1.textContent = 'Perf: ' + Math.round(m.perfScore * 100) + '% (' + m.perfScore.toFixed(2) + ') · Mult: ' + m.agingMult.toFixed(2) + 'x';
+
+      const line2 = document.createElement('div');
+      line2.textContent = 'Age: ' + m.ageSec.toFixed(1) + 's / ' + m.maxLife.toFixed(0) + 's · Vit: ' + Math.round(m.viability * 100) + '%';
+
+      card.appendChild(top);
+      card.appendChild(line1);
+      card.appendChild(line2);
+      grid.appendChild(card);
+    });
+  };
+
+  function hookStatusFetch() {
+    if (window.__synapsBioStatusHooked) return;
+    window.__synapsBioStatusHooked = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async function(...args) {
+      const res = await origFetch(...args);
+      try {
+        const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+        if (reqUrl.indexOf('/api/status') !== -1 && res.ok) {
+          res.clone().json().then((d) => {
+            if (d && typeof window.renderBioAgingUI === 'function') {
+              window.renderBioAgingUI(d);
+            }
+          }).catch(() => {});
+        }
+      } catch (_) {}
+      return res;
+    };
+  }
+
+  hookStatusFetch();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', ensureBioAgingPanelMounted);
+  } else {
+    ensureBioAgingPanelMounted();
+  }
+})();
+</script>
+<!-- SYNAPS_BIO_AGING_UI_END -->
 
 </body>
 </html>

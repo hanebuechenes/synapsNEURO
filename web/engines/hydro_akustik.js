@@ -203,6 +203,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     // Langsame Strömungs- & Wirbel-Evolution mit zufälligen Mikro-Schwankungen
     const randDriftA = randSigned() * 0.008 * (0.2 + vortexNorm);
@@ -365,6 +366,7 @@ export function createEngine({ audioCtx, out }) {
       const space = clamp(normParam(params, ['SPACE', 'space'], 0.72) + bNo * 0.20, 0.0, 1.0);
       const stereoW = clamp(normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.86) + bNo * 0.15, 0.0, 1.0);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.74) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0.0, 1.0);
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({ flowHz, cavitAmt, vortexRt, pipeLp, turbAmt, bubRate, echoFb, space, stereoW, level });
 

@@ -190,6 +190,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     const avaDecay = Math.exp(-blockSec / (0.14 + 0.70 * decayNorm));
     const popDecay = Math.exp(-blockSec / (0.014 + 0.025 * decayNorm));
@@ -202,7 +203,7 @@ export function createEngine({ audioCtx, out }) {
     const wet = clamp(0.16 + 0.42 * spaceNorm, 0.0, 0.58);
     const dry = 1.0 - 0.24 * wet;
     const spread = 0.25 + 0.45 * stereoNorm;
-    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 1.65;
+    const outGain = (typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72))) <= 0.01 ? 0.0 : Math.pow(clamp(typeof levelNorm === 'number' ? levelNorm : (typeof level === 'number' ? level : (typeof cfg !== 'undefined' && cfg && cfg.level !== undefined ? cfg.level : 0.72)), 0, 1), 0.72) * 3.2;
 
     const az = clamp(popAz * (0.2 + stereoNorm * 0.95), -1.0, 1.0);
     const pan = clamp(0.5 + 0.45 * az, 0.03, 0.97);
@@ -239,8 +240,8 @@ export function createEngine({ audioCtx, out }) {
       burstLpL += burstAlpha * (nRaw - burstLpL);
       burstLpR += burstAlpha * (nRaw * 0.92 - burstLpR);
 
-      const pL = Math.sin(tonePhL) * popL * 0.24 + burstLpL;
-      const pR = Math.sin(tonePhR) * popR * 0.24 + burstLpR;
+      const pL = Math.sin(tonePhL) * popL * 0.58 + burstLpL * 1.45;
+      const pR = Math.sin(tonePhR) * popR * 0.58 + burstLpR * 1.45;
 
       const idxItdL = (echoIdx - Math.max(0, itd) + echoLen) % echoLen;
       const idxItdR = (echoIdx - Math.max(0, -itd) + echoLen) % echoLen;

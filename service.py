@@ -12,7 +12,7 @@ from sim_core import SimClock, NeuronNode, NodeConfig, PatchNetwork, PatchCable,
 from storage.db import SimDatabase
 from web.app import create_app
 
-PI_MODULES_DIR = Path("/opt/synapsNEURO/synaps_pi_modules")
+PI_MODULES_DIR = Path("/opt/synapsNEURO/pi_scripts")
 
 
 @dataclass
@@ -89,6 +89,8 @@ class SynapsSimRunner:
             "viability_gain_rate": 0.015,
             "viability_loss_rate": 0.025,
             "drift_rate": 0.004,
+            "brain_controls_aging": True,
+            "perf_lifespan_bonus_max": 1.65,
             "engine_pool": [
                 "water", "air", "subterranea", "jungle", "glacier", "tibetan_bowls",
                 "mycelium", "biorhythm", "botanica", "biolumineszenz", "tectonic",
@@ -945,6 +947,62 @@ class PiModule:
         with self._lock:
             return self._get_bio_config_unlocked()
 
+
+    def compute_cell_aging_step(self, node, bio: BioState, dt_sec: float, activity_norm: float = 0.5) -> dict:
+        cfg = getattr(self, "_bio_config", {}) if isinstance(getattr(self, "_bio_config", {}), dict) else {}
+        tol = max(0.02, float(cfg.get("energy_tolerance", 0.22) or 0.22))
+        gain_rate = max(0.0, float(cfg.get("viability_gain_rate", 0.015) or 0.015))
+        loss_rate = max(0.0, float(cfg.get("viability_loss_rate", 0.025) or 0.025))
+        min_viab = max(0.0, min(0.9, float(cfg.get("min_viability", 0.08) or 0.08)))
+        base_life = max(15.0, float(cfg.get("default_max_lifespan_sec", 150.0) or 150.0))
+        bonus_cap = max(1.0, float(cfg.get("perf_lifespan_bonus_max", 1.65) or 1.65))
+
+        energy = float(getattr(node, "energy", 0.0) or 0.0)
+        target_e = float(getattr(getattr(node, "cfg", None), "target_energy", 0.32) or 0.32)
+        err = abs(energy - target_e) / tol
+        energy_perf = max(0.0, min(1.0, 1.0 - 0.65 * err))
+        sig_perf = max(0.0, min(1.0, float(activity_norm or 0.0)))
+        perf_score = max(0.0, min(1.0, 0.72 * energy_perf + 0.28 * sig_perf))
+
+        # Gute Performance (> 0.5) bremst Alterung & hebt Vitalität; schwache Performance (< 0.5) beschleunigt Alterung
+        perf_delta = (perf_score - 0.5) * 2.0  # -1.0 .. +1.0
+        aging_mult = max(0.45, min(2.25, 1.15 - 0.65 * perf_delta))
+
+        target_life = base_life * (0.75 + (bonus_cap - 0.75) * perf_score)
+        bio.max_lifespan_sec = max(15.0, float(bio.max_lifespan_sec or base_life) + min(1.0, dt_sec * 0.2) * (target_life - float(bio.max_lifespan_sec or base_life)))
+
+        dt_eff = max(0.0, float(dt_sec or 0.0)) * aging_mult
+        bio.age_sec = max(0.0, float(bio.age_sec or 0.0) + dt_eff)
+
+        if perf_delta >= 0.0:
+            bio.viability = max(min_viab, min(1.0, float(bio.viability or 1.0) + gain_rate * perf_delta * dt_sec))
+        else:
+            bio.viability = max(min_viab, min(1.0, float(bio.viability or 1.0) - loss_rate * abs(perf_delta) * dt_sec))
+
+        expired = (bio.age_sec >= bio.max_lifespan_sec) or (bio.viability <= min_viab + 1e-6)
+        return {
+            "perf_score": round(perf_score, 4),
+            "aging_mult": round(aging_mult, 4),
+            "expired": expired,
+        }
+
+    def apply_brain_aging_control(self, brain_state: dict | None) -> dict:
+        cfg = getattr(self, "_bio_config", {}) if isinstance(getattr(self, "_bio_config", {}), dict) else {}
+        if not cfg.get("brain_controls_aging", True) or not isinstance(brain_state, dict):
+            return cfg
+
+        pressure = float(brain_state.get("aging_pressure", 1.0) or 1.0)
+        longevity_bias = float(brain_state.get("perf_longevity_bias", 1.25) or 1.25)
+        selectivity = float(brain_state.get("survival_selectivity", 0.65) or 0.65)
+
+        base_life = float(cfg.get("default_max_lifespan_sec", 150.0) or 150.0)
+        cfg["perf_lifespan_bonus_max"] = round(max(1.10, min(2.20, longevity_bias)), 3)
+        cfg["viability_loss_rate"] = round(max(0.005, min(0.12, 0.015 + 0.025 * selectivity * pressure)), 4)
+        cfg["viability_gain_rate"] = round(max(0.005, min(0.08, 0.025 * max(0.5, longevity_bias / 1.25))), 4)
+        cfg["min_viability"] = round(max(0.02, min(0.35, 0.04 + 0.12 * selectivity)), 3)
+        cfg["default_max_lifespan_sec"] = round(max(45.0, min(600.0, base_life + (1.0 - pressure) * 4.0)), 1)
+        return cfg
+
     def update_bio_config(self, patch: dict) -> dict:
         with self._lock:
             cfg = getattr(self, "_bio_config", None)
@@ -973,6 +1031,16 @@ class PiModule:
                 cfg["viability_loss_rate"] = round(max(0.0, min(0.5, float(patch["viability_loss_rate"]))), 4)
             if "drift_rate" in patch:
                 cfg["drift_rate"] = round(max(0.0, min(0.1, float(patch["drift_rate"]))), 4)
+            if "brain_controls_aging" in patch:
+                cfg["brain_controls_aging"] = bool(patch["brain_controls_aging"])
+            if "aging_pressure" in patch:
+                cfg["aging_pressure"] = round(max(0.4, min(2.2, float(patch["aging_pressure"]))), 3)
+            if "perf_longevity_bias" in patch:
+                cfg["perf_longevity_bias"] = round(max(1.1, min(2.2, float(patch["perf_longevity_bias"]))), 3)
+            if "perf_lifespan_bonus_max" in patch:
+                cfg["perf_lifespan_bonus_max"] = round(max(1.0, min(2.5, float(patch["perf_lifespan_bonus_max"]))), 3)
+            if "survival_selectivity" in patch:
+                cfg["survival_selectivity"] = round(max(0.0, min(1.0, float(patch["survival_selectivity"]))), 3)
             if "engine_pool" in patch and isinstance(patch["engine_pool"], list):
                 cleaned = [str(x).strip() for x in patch["engine_pool"] if str(x).strip()]
                 if cleaned:
@@ -1011,54 +1079,104 @@ class PiModule:
             if not node:
                 continue
             bio = self._bio_states.setdefault(nid, self._init_bio_state(nid, node.role))
-            bio.age_sec += dt
+            cv_list = getattr(node, "cv_out", None) or []
+            cv_mean = (sum(abs(float(x or 0.0)) for x in cv_list) / len(cv_list)) if cv_list else 0.0
+            act_norm = min(1.0, max(0.0, (0.6 if getattr(node, "gate_out", 0) else 0.0) + 0.5 * cv_mean))
+            _aging_meta = self.compute_cell_aging_step(node, bio, dt, activity_norm=act_norm)
 
-            cfg = getattr(self, "_bio_config", {})
+            cfg = getattr(self, "_bio_config", {}) if isinstance(getattr(self, "_bio_config", {}), dict) else {}
             tol = float(cfg.get("energy_tolerance", 0.22))
-            gain_r = float(cfg.get("viability_gain_rate", 0.015))
-            loss_r = float(cfg.get("viability_loss_rate", 0.025))
             drift_r = float(cfg.get("drift_rate", 0.004))
-            min_vit = float(cfg.get("min_viability", 0.08))
 
-            # Energie & Lebensfähigkeit (sanfte Anpassung von target_energy an die Netzenergie)
+            # Energie-Ziel & subtile Parameter-Drift an Vitalität koppeln
             energy_delta = abs(node.energy - node.cfg.target_energy)
             if energy_delta >= tol and drift_r > 0:
                 adapt_step = max(-0.05, min(0.05, (node.energy - node.cfg.target_energy) * min(1.0, drift_r * 12.0 * dt)))
                 node.cfg.target_energy = max(0.08, min(0.85, node.cfg.target_energy + adapt_step))
-                energy_delta = abs(node.energy - node.cfg.target_energy)
 
-            viability_step = (gain_r if energy_delta <= tol * 1.15 else -loss_r * 0.5) * dt
-            floor_vit = max(0.05, min(0.5, min_vit * 0.6))
-            bio.viability = max(floor_vit, min(1.0, bio.viability + viability_step))
-
-            # Subtile Parameter-Drift wie biologisches Wachstum/Anpassung
             if drift_r > 0 and self._rng.random() < (0.04 * dt * 20.0):
-                drift = self._rng.gauss(0.0, drift_r * bio.viability)
+                drift = self._rng.gauss(0.0, drift_r * max(0.1, float(bio.viability)))
                 node.cfg.target_energy = max(0.08, min(0.85, node.cfg.target_energy + drift))
 
-            # Lebensalter & Viabilität nur noch erfassen; Engine-Mutationen & Struktur übernimmt synapsBRAIN
-            bio.age_sec = max(0.0, float(bio.age_sec))
+            # Sprosswechsel / Sterben bei abgelaufener Lebensdauer oder erschöpfter Vitalität
+            if _aging_meta.get("expired"):
+                old_eng = self._node_engines.get(nid)
+                mut_enabled = bool(cfg.get("engine_mutation_enabled", True))
+                new_eng = old_eng
+                if mut_enabled and old_eng and not self._is_pi_node(nid) and not self._is_reservoir_node(nid):
+                    new_eng = self._pick_mutated_engine_unlocked(nid, old_eng)
+                    if new_eng:
+                        self._node_engines[nid] = new_eng
+
+                bio.generation = int(getattr(bio, "generation", 1) or 1) + 1
+                bio.age_sec = 0.0
+                bio.viability = 1.0
+                bio.max_lifespan_sec = float(cfg.get("default_max_lifespan_sec", 150.0) or 150.0)
+
+                mut_log = getattr(self, "_bio_mutations", None)
+                if isinstance(mut_log, list):
+                    mut_log.insert(0, {
+                        "node": nid,
+                        "gen": bio.generation,
+                        "reason": "perf_age_or_viability",
+                        "perf": _aging_meta.get("perf_score"),
+                        "mult": _aging_meta.get("aging_mult"),
+                        "engine_from": old_eng,
+                        "engine_to": new_eng,
+                    })
+                    del mut_log[25:]
+
+    def _brain_node_drive_unlocked(self, nid: str, eng_name: str) -> tuple[float, float, float, float]:
+        macro = float(getattr(self.coord, "macro_mod", 0.0) or 0.0)
+        if getattr(self, "_macro_override", None) is not None:
+            macro = float(self._macro_override)
+        b_energy = 0.0
+        b_tension = 0.0
+        b_novelty = 0.0
+        e_bias = 0.0
+        bridge = getattr(self, "brain_bridge", None)
+        if bridge is not None:
+            with getattr(bridge, "_lock", threading.Lock()):
+                st = getattr(bridge, "last_brain_state", None) or {}
+                if isinstance(st, dict):
+                    b_energy = float(st.get("energy", 0.0) or 0.0)
+                    b_tension = float(st.get("tension", 0.0) or 0.0)
+                    b_novelty = float(st.get("novelty", 0.0) or 0.0)
+                e_bias = float(getattr(bridge, "engine_bias", 0.0) or 0.0)
+                eb_map = getattr(bridge, "engine_biases", None) or {}
+                if isinstance(eb_map, dict):
+                    e_bias += float(eb_map.get(nid, eb_map.get(eng_name, 0.0)) or 0.0)
+        drive = max(-1.0, min(1.0, macro * 0.65 + e_bias * 0.5 + (b_tension - b_energy) * 0.35))
+        return drive, b_energy, b_tension, b_novelty
 
     def _step_reservoir_unlocked(self, dt: float) -> None:
-        # Reservoir-Mod: glättet eingehende CV-Signale als langsamen Speicher/Puffer und gibt gedämpfte CVs ab
-        alpha = max(0.02, min(0.6, 1.0 - pow(0.35, max(0.01, dt) * 6.0)))
-        nep_store = getattr(self, "_nep_store", {})
+        # Reservoir-Mod: glättet eingehende CV-Signale + Brain-Einfluss als langsamen Speicher/Puffer
+        base_alpha = max(0.02, min(0.6, 1.0 - pow(0.35, max(0.01, dt) * 6.0)))
         for nid, node in self.net.nodes.items():
-            cur_eng_name = self._node_engines.get(nid, self._default_engine_for_role(node.role))
-            ep_map = (nep_store.get(str(nid)) or {}).get(str(cur_eng_name)) or {}
-            for p_key, p_val in ep_map.items():
-                try:
-                    param_values[f"engine_param:{nid}:{p_key}"] = float(p_val)
-                except (TypeError, ValueError):
-                    pass
             if not self._is_reservoir_node(nid):
                 continue
+            eng_name = self._node_engines.get(nid, self._default_engine_for_role(node.role))
+            drive, b_en, b_ten, b_nov = self._brain_node_drive_unlocked(nid, eng_name)
+            alpha = max(0.02, min(0.75, base_alpha * (1.0 + 0.35 * b_nov)))
+            fill_acc = 0.0
             for i in range(4):
                 cin = float(node.cv_in[i]) if i < len(node.cv_in) else 0.0
-                target = max(-0.82, min(0.82, cin * 0.85 + (node.energy - 0.5) * 0.35))
+                brain_term = drive * (0.22 if i in (0, 1) else 0.14)
+                target = max(-0.88, min(0.88, cin * 0.82 + (node.energy - 0.5) * 0.32 + brain_term))
                 cur = float(node.cv_out[i]) if i < len(node.cv_out) else 0.0
-                node.cv_out[i] = round(max(-0.85, min(0.85, cur + (target - cur) * alpha)), 4)
-            node.gate_out = 1 if node.energy >= 0.68 else 0
+                nxt = round(max(-0.90, min(0.90, cur + (target - cur) * alpha)), 4)
+                node.cv_out[i] = nxt
+                fill_acc += abs(nxt)
+            fill = round(min(1.0, max(0.0, fill_acc / 4.0)), 4)
+            setattr(node, "reservoir_fill", fill)
+            setattr(node, "last_brain_influence", {
+                "drive": round(drive, 4),
+                "energy": round(b_en, 4),
+                "tension": round(b_ten, 4),
+                "novelty": round(b_nov, 4),
+            })
+            gate_thr = max(0.45, min(0.85, 0.68 - 0.12 * b_ten))
+            node.gate_out = 1 if (node.energy >= gate_thr or fill >= 0.78) else 0
 
     def _step_pi_modules_unlocked(self, dt: float, clock_tick: bool) -> None:
         self._sync_pi_instances_unlocked()
@@ -1066,11 +1184,50 @@ class PiModule:
             node = self.net.nodes.get(nid)
             if not node:
                 continue
-            res = inst.step(dt=dt, clock_tick=clock_tick, cv_in=node.cv_in, gate_in=bool(node.gate_out))
+            eng_name = self._node_engines.get(nid, "bio_lfo_bank")
+            drive, b_en, b_ten, b_nov = self._brain_node_drive_unlocked(nid, eng_name)
+            nep = getattr(self, "_nep_store", {}) or {}
+            node_p_map = nep.get(nid) or {}
+            eng_params = dict(
+                node_p_map.get(eng_name)
+                or node_p_map.get(str(eng_name).lower())
+                or {}
+            )
+            brain_ctx = {
+                "drive": float(drive),
+                "energy": float(b_en),
+                "tension": float(b_ten),
+                "novelty": float(b_nov),
+                "phase": str((getattr(self, "_last_coord_info", {}) or {}).get("phase", "ruhig")),
+                "macro_mod": float((getattr(self, "_last_coord_info", {}) or {}).get("macro_mod", 0.0)),
+            }
+            scaled_cv_in = [
+                max(-1.0, min(1.0, float(v or 0.0) + drive * 0.15))
+                for v in (node.cv_in or [0.0, 0.0, 0.0, 0.0])
+            ]
+            try:
+                res = inst.step(
+                    dt=dt,
+                    clock_tick=clock_tick,
+                    cv_in=scaled_cv_in,
+                    gate_in=bool(node.gate_out),
+                    params=eng_params,
+                    brain=brain_ctx,
+                )
+            except TypeError:
+                res = inst.step(dt=dt, clock_tick=clock_tick, cv_in=scaled_cv_in, gate_in=bool(node.gate_out))
             cvs = res.get("cv") or [0.0, 0.0, 0.0, 0.0]
             for i in range(4):
-                node.cv_out[i] = max(-1.0, min(1.0, float(cvs[i]) if i < len(cvs) else 0.0))
-            node.gate_out = 1 if res.get("gate") else 0
+                v = float(cvs[i]) if i < len(cvs) else 0.0
+                v = v * (1.0 + 0.18 * drive) + drive * (0.08 if i == 0 else 0.0)
+                node.cv_out[i] = round(max(-1.0, min(1.0, v)), 4)
+            setattr(node, "last_brain_influence", {
+                "drive": round(drive, 4),
+                "energy": round(b_en, 4),
+                "tension": round(b_ten, 4),
+                "novelty": round(b_nov, 4),
+            })
+            node.gate_out = 1 if (res.get("gate") or (abs(drive) > 0.72 and clock_tick)) else 0
 
     def _save_state_unlocked(self) -> None:
         try:
@@ -1439,6 +1596,9 @@ class PiModule:
                 "gate_out": n.gate_out,
                 "cv_out": [round(x, 4) for x in n.cv_out],
                 "cv_in": [round(x, 4) for x in n.cv_in],
+                "brain_influence": getattr(n, "last_brain_influence", {"drive": 0.0, "energy": 0.0, "tension": 0.0, "novelty": 0.0}),
+                "reservoir_fill": round(float(getattr(n, "reservoir_fill", 0.0) or 0.0), 4),
+                "pi_module": self._node_engines.get(nid, "") if self._is_pi_node(nid) else "",
                 "bio": {
                     "colony": bio.colony,
                     "generation": bio.generation,
@@ -1532,6 +1692,24 @@ class PiModule:
                     node.cfg.target_energy = max(0.02, min(0.95, float(target_energy)))
                 if weight_decay is not None:
                     node.cfg.weight_decay = max(0.0, min(0.1, float(weight_decay)))
+            if isinstance(node_params, dict) and node_params:
+                store = getattr(self, "_nep_store", None)
+                if not isinstance(store, dict):
+                    store = {}
+                    self._nep_store = store
+                for nid, eng_map in node_params.items():
+                    if not isinstance(eng_map, dict):
+                        continue
+                    cur_nid = store.setdefault(str(nid), {})
+                    for eng, pmap in eng_map.items():
+                        if not isinstance(pmap, dict):
+                            continue
+                        cur_eng = cur_nid.setdefault(str(eng), {})
+                        for k, v in pmap.items():
+                            try:
+                                cur_eng[str(k)] = float(v)
+                            except (TypeError, ValueError):
+                                pass
             self._save_state_unlocked()
 
     def trigger_kick(self) -> None:
@@ -1607,6 +1785,9 @@ class PiModule:
                 "out_rms": round(min(1.0, energy), 4),
                 "saturation": round(sat, 4),
                 "activity": round(min(1.0, energy * 1.5), 4),
+                "brain_influence": getattr(node, "last_brain_influence", {"drive": 0.0, "energy": 0.0, "tension": 0.0, "novelty": 0.0}),
+                "reservoir_fill": round(float(getattr(node, "reservoir_fill", 0.0) or 0.0), 4),
+                "pi_module": self._node_engines.get(nid, "") if self._is_pi_node(nid) else "",
             })
 
             weights = getattr(node, "weights", None) or []
@@ -1827,6 +2008,8 @@ class PiModule:
         if snap.get("mode") in {"co-pilot", "autonomous"}:
             gain_trim = float(snap.get("master_gain_trim", 0.0) or 0.0)
             b_state = snap.get("brain_state") or {}
+            if isinstance(b_state, dict):
+                self.apply_brain_aging_control(b_state)
             stagnation = float(b_state.get("stagnation", 0.0) or 0.0)
             high_sat_nodes = {
                 str(row.get("node_id"))

@@ -495,6 +495,7 @@ export function createEngine({ audioCtx, out }) {
         level,
       };
 
+      const gate = payload.gate ?? 0;
       const gateHigh = Number(gate) > 0.5 || Boolean(cvin.gate);
       if (gateHigh && !lastGateHigh) {
         triggerFlux(clamp(0.90 + cvin.mag * 0.25, 0.5, 1.3));

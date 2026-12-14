@@ -202,6 +202,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     const warpRate = 0.015 + warpNorm * 0.24;
     shipPhase = wrapTwoPi(shipPhase + SOL_TWO_PI * warpRate * blockSec);
@@ -350,6 +351,22 @@ export function createEngine({ audioCtx, out }) {
       outL[i] = levelSoftLimit(levelNorm <= 0.01 ? 0.0 : lpL * Math.pow(levelNorm, 0.72) * 1.65, 0.90);
       outR[i] = levelSoftLimit(levelNorm <= 0.01 ? 0.0 : lpR * Math.pow(levelNorm, 0.72) * 1.65, 0.90);
     }
+    if (typeof frames === 'number' && frames > 0) {
+      let _sq = 0.0;
+      let _pk = 0.0;
+      for (let _i = 0; _i < frames; _i++) {
+        const _l = (typeof outL !== 'undefined' && outL) ? outL[_i] : 0;
+        const _r = (typeof outR !== 'undefined' && outR) ? outR[_i] : _l;
+        const _m = 0.5 * (_l + _r);
+        if (Number.isFinite(_m)) _sq += _m * _m;
+        const _a = Math.max(Math.abs(_l || 0), Math.abs(_r || 0));
+        if (Number.isFinite(_a) && _a > _pk) _pk = _a;
+      }
+      rmsAcc = _sq;
+      peakHold = _pk;
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(rmsAcc / frames)));
+      analysisPeak = Math.min(1, Math.max(peakHold, analysisPeak * 0.92));
+    }
   };
 
   proc.connect(out || audioCtx.destination);
@@ -379,6 +396,7 @@ export function createEngine({ audioCtx, out }) {
       const space = normParam(params, ['SPACE', 'space'], 0.58);
       const stereoW = normParam(params, ['STEREO_W', 'stereo_w', 'stereoW'], 0.85);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.65) + (brain.active ? (brain.energy - 0.5) * 0.12 : 0), 0, 1);
+      if (level <= 0.005) { level = 0; }
 
       smoother.setTargets({
         warpSpd: clamp(warpSpd + 0.30 * shaped.c0 + bEn * 0.25 + cvin.mag * 0.10, 0, 1),

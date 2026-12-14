@@ -376,6 +376,22 @@ export function createEngine({ audioCtx, out }) {
       if (blkPeak > telPeak) telPeak = blkPeak;
       telClips += blkClips;
     }
+    if (typeof frames === 'number' && frames > 0) {
+      let _sq = 0.0;
+      let _pk = 0.0;
+      for (let _i = 0; _i < frames; _i++) {
+        const _l = (typeof outL !== 'undefined' && outL) ? outL[_i] : 0;
+        const _r = (typeof outR !== 'undefined' && outR) ? outR[_i] : _l;
+        const _m = 0.5 * (_l + _r);
+        if (Number.isFinite(_m)) _sq += _m * _m;
+        const _a = Math.max(Math.abs(_l || 0), Math.abs(_r || 0));
+        if (Number.isFinite(_a) && _a > _pk) _pk = _a;
+      }
+      rmsAcc = _sq;
+      peakHold = _pk;
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(rmsAcc / frames)));
+      analysisPeak = Math.min(1, Math.max(peakHold, analysisPeak * 0.92));
+    }
   };
 
   proc.connect(out || audioCtx.destination);
@@ -428,6 +444,7 @@ export function createEngine({ audioCtx, out }) {
       const deepTail = clamp(normParam(params, ['DEEP_TAIL', 'deep_tail', 'deepTail'], 0.74) + bTe * 0.06, 0.0, 1.0);
       const echoFb = clamp(normParam(params, ['ECHO_FB', 'echo_fb', 'echoFb'], 0.54) + bEn * 0.06, 0.0, 1.0);
       const level = clamp(normParam(params, ['LEVEL', 'level'], 0.74), 0.0, 1.0);
+      if (level <= 0.005) { level = 0; }
 
       liveCfg = {
         baseHz, gridHz, depth, timeScale, driftMix, gapCarve, toneLp, stereoW, space, deepTail, echoFb, level,

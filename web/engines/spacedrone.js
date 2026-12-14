@@ -231,6 +231,7 @@ export function createEngine({ audioCtx, out }) {
     const rootSemis = Math.round(clamp(smoother.get('root'), -24.0, 24.0));
     const stereoNorm = clamp(smoother.get('stereo'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     if (lastGateHigh) {
       gateEnv += 0.04 * (1.0 - gateEnv);
@@ -416,6 +417,22 @@ export function createEngine({ audioCtx, out }) {
 
       outL[i] = levelSoftLimit(mixL * outGain, 0.94);
       outR[i] = levelSoftLimit(mixR * outGain, 0.94);
+    }
+    if (typeof frames === 'number' && frames > 0) {
+      let _sq = 0.0;
+      let _pk = 0.0;
+      for (let _i = 0; _i < frames; _i++) {
+        const _l = (typeof outL !== 'undefined' && outL) ? outL[_i] : 0;
+        const _r = (typeof outR !== 'undefined' && outR) ? outR[_i] : _l;
+        const _m = 0.5 * (_l + _r);
+        if (Number.isFinite(_m)) _sq += _m * _m;
+        const _a = Math.max(Math.abs(_l || 0), Math.abs(_r || 0));
+        if (Number.isFinite(_a) && _a > _pk) _pk = _a;
+      }
+      rmsAcc = _sq;
+      peakHold = _pk;
+      analysisRms = Math.min(1, Math.max(0, Math.sqrt(rmsAcc / frames)));
+      analysisPeak = Math.min(1, Math.max(peakHold, analysisPeak * 0.92));
     }
   };
 

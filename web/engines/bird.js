@@ -229,6 +229,7 @@ function createVoice(idx) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let lastGateHigh = false;
   const sr = audioCtx.sampleRate || 48000;
   const invSr = 1.0 / sr;
   const shapeCv = createCvShaper({ slewSec: 0.08, depth: 0.55, maxLfoHz: 2.5 });
@@ -1032,7 +1033,13 @@ export function createEngine({ audioCtx, out }) {
 
   return {
     getTelemetry() {
-      return lastTelemetry;
+      const _r = Number(analysisRms || 0);
+      const _p = Number(analysisPeak || 0);
+      return {
+        analysis: { rms: Number(_r.toFixed(4)), peak: Number(_p.toFixed(4)) },
+        cvOut: Number(Math.max(-1, Math.min(1, _r * 2 - 1)).toFixed(4)),
+        gateOut: _p > 0.45 ? 1 : 0,
+      };
     },
 
     update(payload = {}) {

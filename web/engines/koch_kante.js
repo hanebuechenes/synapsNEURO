@@ -195,6 +195,7 @@ export function createEngine({ audioCtx, out }) {
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const stereoNorm = clamp(smoother.get('stereoW'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     slowPhase = wrapTwoPi(slowPhase + TWO_PI * (0.012 + 0.05 * driftNorm + randSigned() * 0.005) * blockSec);
     lfoPhase = wrapTwoPi(lfoPhase + TWO_PI * (0.05 + driftNorm * 0.45) * blockSec);

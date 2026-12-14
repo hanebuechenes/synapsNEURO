@@ -110,6 +110,10 @@ function extractCvinSignal(payload, params) {
 }
 
 export function createEngine({ audioCtx, out }) {
+  let analysisRms = 0.0;
+  let analysisPeak = 0.0;
+  let rmsAcc = 0.0;
+  let peakHold = 0.0;
   const sr = clamp(audioCtx.sampleRate || 48000, 8000, 192000);
   const invSr = 1.0 / sr;
   const shapeCv = createCvShaper({ slewSec: 0.03, depth: 0.35, maxLfoHz: 1.5 });
@@ -226,6 +230,7 @@ export function createEngine({ audioCtx, out }) {
     const stereoNorm = clamp(smoother.get('stereo'), 0.0, 1.0);
     const spaceNorm = clamp(smoother.get('space'), 0.0, 1.0);
     const levelNorm = clamp(smoother.get('level'), 0.0, 1.0);
+      if (levelNorm <= 0.005) { levelNorm = 0; }
 
     if (lastGateHigh) {
       gateEnv += 0.01 * (1.0 - gateEnv);
