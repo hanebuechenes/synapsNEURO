@@ -6,6 +6,46 @@ import threading
 import time
 
 
+
+def _pg_write_neuro_batch(batch: list[tuple[float, float, str, float, str]]) -> None:
+    import os, sys
+    dsn = (os.environ.get("SYNAPS_PG_DSN") or "").strip()
+    if not dsn or not batch:
+        return
+    try:
+        try:
+            import psycopg
+        except ImportError:
+            if "/usr/lib/python3/dist-packages" not in sys.path:
+                sys.path.append("/usr/lib/python3/dist-packages")
+            import psycopg
+        rows = [
+            (
+                "synaps_neuro",
+                json.dumps(
+                    {
+                        "created_at": created_at,
+                        "sim_time": sim_time,
+                        "phase": phase,
+                        "mean_energy": mean_energy,
+                        "payload_json": payload_json,
+                    },
+                    separators=(",", ":"),
+                ),
+            )
+            for created_at, sim_time, phase, mean_energy, payload_json in batch
+        ]
+        with psycopg.connect(dsn, connect_timeout=2) as conn:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO telemetry.neuro_events (source_db, raw_json) VALUES (%s, %s::jsonb)",
+                    rows,
+                )
+            conn.commit()
+    except Exception:
+        pass
+
+
 class SimDatabase:
     def __init__(self, db_path: str = "synaps_neuro.db") -> None:
         self.path = Path(db_path)
@@ -79,6 +119,7 @@ class SimDatabase:
                     batch,
                 )
                 conn.commit()
+            _pg_write_neuro_batch(batch)
             written += len(batch)
             if len(batch) < max_batch:
                 break
