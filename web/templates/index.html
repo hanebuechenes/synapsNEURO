@@ -106,6 +106,13 @@
       }
     </style>
 
+
+    <style id="synaps-edge-s0-css">
+      body.hide-s1-s3 [data-edge-slot="s1"],
+      body.hide-s1-s3 [data-edge-slot="s2"],
+      body.hide-s1-s3 [data-edge-slot="s3"] { display: none !important; }
+    </style>
+
 </head>
 <body>
   <canvas id="bio-gl"></canvas>
@@ -306,7 +313,19 @@ function ensureStripsOnce(slots) {
 
     const msf = document.getElementById("master-sat-fader");
     msf.addEventListener("pointerdown", () => { masterDragging = true; });
-    msf.addEventListener("input", () => { const v = Number(msf.value); masterFx.sat_drive = v; postSlot({ master_fx: { sat_drive: v } }); });
+    msf.addEventListener("input", () => {
+      const v = Number(msf.value);
+      masterFx.sat_drive = v;
+      const mg = Math.max(0, Math.min(1.5, v * 1.5));
+      const mrms = document.getElementById("m-rms");
+      if (mrms) mrms.textContent = mg.toFixed(3);
+      postSlot({ master_fx: { sat_drive: v } });
+      fetch("/api/neuro/master_gain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ master_gain: mg, panic_mute: mg <= 0.001, mute_all: mg <= 0.001 })
+      }).catch(() => {});
+    });
     msf.addEventListener("pointerup", () => { masterDragging = false; });
     msf.addEventListener("change", () => { masterDragging = false; });
 
@@ -1925,5 +1944,22 @@ function ensureStripsOnce(slots) {
       })();
     </script>
 
+<script>
+    (() => {
+      const syncBtn = document.getElementById("btn-sync");
+      const msfEl = document.getElementById("master-sat-fader");
+      if (syncBtn && msfEl && !syncBtn.dataset.mgBound) {
+        syncBtn.dataset.mgBound = "1";
+        syncBtn.addEventListener("click", async () => {
+          const mg = Math.max(0, Math.min(1.5, Number(msfEl.value) * 1.5));
+          await fetch("/api/neuro/master_gain", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ master_gain: mg, panic_mute: mg <= 0.001, mute_all: mg <= 0.001 })
+          }).catch(() => {});
+        });
+      }
+    })();
+</script>
 </body>
 </html>
