@@ -1896,5 +1896,34 @@ function ensureStripsOnce(slots) {
       })();
     </script>
 
+
+    <script id="synaps-edge-force-s0">
+      (() => {
+        const apply = () => {
+          if (!document.body.classList.contains("hide-s1-s3")) return;
+          const all = Array.from(document.querySelectorAll("body *"));
+          const lbl = all.find(e => e.children.length === 0 && (e.textContent || "").trim() === "EDGE · ROUTING & SENDS");
+          const box = lbl ? lbl.closest("div, section, aside") : null;
+          if (!box) return;
+          box.querySelectorAll("svg circle, svg text").forEach(el => {
+            const t = (el.textContent || "").trim();
+            const cy = Number(el.getAttribute("cy") || el.getAttribute("y") || 0);
+            if (t === "s1" || t === "s2" || t === "s3" || cy > 90) {
+              el.style.display = "none";
+            }
+          });
+          box.querySelectorAll("div, span, p").forEach(el => {
+            if (el.children.length > 3) return;
+            const t = (el.textContent || "").trim();
+            if (/^s[1-3]\b/.test(t) && (t.includes("synapsdsp") || t.includes("MUTE") || t.includes("g:"))) {
+              el.style.display = "none";
+            }
+          });
+        };
+        setInterval(apply, 600);
+        setTimeout(apply, 150);
+      })();
+    </script>
+
 </body>
 </html>
