@@ -113,6 +113,36 @@ inline NeuroShmRing* neuro_shm_ring() {
     return ring;
 }
 
+
+static float read_cached_master_gain() {
+    static std::atomic<float> cached{1.0f};
+    static std::atomic<long long> last_check_ms{0};
+    using namespace std::chrono;
+    long long now_ms = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    long long prev = last_check_ms.load(std::memory_order_relaxed);
+    if (now_ms - prev < 250) {
+        return cached.load(std::memory_order_relaxed);
+    }
+    last_check_ms.store(now_ms, std::memory_order_relaxed);
+    std::ifstream f("/opt/synapsNEURO/.master_gain.json");
+    if (!f.good()) return cached.load(std::memory_order_relaxed);
+    std::string txt((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    auto pos = txt.find("master_gain");
+    if (pos != std::string::npos) {
+        auto col = txt.find(':', pos);
+        if (col != std::string::npos) {
+            try {
+                float v = std::stof(txt.substr(col + 1));
+                if (v < 0.0f) v = 0.0f;
+                if (v > 2.0f) v = 2.0f;
+                cached.store(v, std::memory_order_relaxed);
+                return v;
+            } catch (...) {}
+        }
+    }
+    return cached.load(std::memory_order_relaxed);
+}
+
 inline void neuro_shm_push_stereo(const float* l, const float* r, size_t n) {
     NeuroShmRing* ring = neuro_shm_ring();
     if (!ring || n == 0) return;
@@ -715,6 +745,25 @@ public:
                 bus_r[k] = dry_r;
             }
         }
+                const float mg = any_unmuted ? read_cached_master_gain() : 0.0f;
+                double mg_sum_sq = 0.0;
+                float mg_peak = 0.0f;
+                uint32_t mg_clips = 0;
+                for (int k = 0; k < kBlock; ++k) {
+                    float l = std::tanh(bus_l[k] * mg * 1.15f) / std::tanh(1.15f);
+                    float r = std::tanh(bus_r[k] * mg * 1.15f) / std::tanh(1.15f);
+                    if (!any_unmuted || mg <= 0.0001f) { l = 0.0f; r = 0.0f; }
+                    bus_l[k] = l;
+                    bus_r[k] = r;
+                    double mono = 0.5 * (static_cast<double>(l) + static_cast<double>(r));
+                    mg_sum_sq += mono * mono;
+                    float pk = std::max(std::fabs(l), std::fabs(r));
+                    if (pk > mg_peak) mg_peak = pk;
+                    if (pk >= 0.999f) ++mg_clips;
+                }
+                sum_sq = mg_sum_sq;
+                peak = mg_peak;
+                clips = mg_clips;
                 if (push_shm) {
                     neuro_shm_push_stereo(bus_l.data(), bus_r.data(), static_cast<size_t>(kBlock));
                     neuro_sample_clock += static_cast<uint64_t>(kBlock);
