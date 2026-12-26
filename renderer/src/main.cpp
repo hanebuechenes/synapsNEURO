@@ -223,6 +223,25 @@ inline RendererCmd parse_renderer_cmd(const std::string& msg) {
     c.has_send_space = json_get_num(msg, "send_space", c.send_space);
     c.has_value = json_get_num(msg, "value", c.value);
     if (c.cmd.empty() && !c.mode.empty()) c.cmd = "set_mode";
+    if (msg.find("\"fx_chain\"") != std::string::npos) {
+        size_t kpos = msg.find("\"fx_chain\"");
+        size_t lb = msg.find('[', kpos);
+        size_t rb = (lb != std::string::npos) ? msg.find(']', lb) : std::string::npos;
+        if (lb != std::string::npos && rb != std::string::npos && rb > lb) {
+            std::string arr = msg.substr(lb + 1, rb - lb - 1);
+            size_t p0 = 0;
+            while (p0 < arr.size()) {
+                size_t q1 = arr.find('"', p0);
+                if (q1 == std::string::npos) break;
+                size_t q2 = arr.find('"', q1 + 1);
+                if (q2 == std::string::npos) break;
+                std::string item = arr.substr(q1 + 1, q2 - q1 - 1);
+                if (!item.empty()) c.fx_chain.push_back(item);
+                p0 = q2 + 1;
+            }
+        }
+    }
+
     return c;
 }
 } // namespace
