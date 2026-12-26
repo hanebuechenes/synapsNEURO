@@ -963,6 +963,39 @@ def create_app(runner) -> FastAPI:
             }
 
     
+    @app.post("/api/neuro/fx_chain")
+    async def neuro_fx_chain_post(req: Request):
+        import json as _fj, socket as _fs
+        from pathlib import Path as _FP
+        data = await req.json()
+        slot_id = str(data.get("slot_id", "s0")).strip()
+        chain = [str(x).strip() for x in (data.get("fx_chain") or []) if str(x).strip().startswith("chain_") and str(x).strip().endswith(".synapsdsp")]
+        state_path = _FP("/opt/synapsNEURO/.fx_chains.json")
+        cur = {}
+        if state_path.exists():
+            try: cur = _fj.loads(state_path.read_text(encoding="utf-8"))
+            except Exception: cur = {}
+        cur[slot_id] = chain
+        state_path.write_text(_fj.dumps(cur, indent=2) + "\n", encoding="utf-8")
+        try:
+            sock = _fs.socket(_fs.AF_INET, _fs.SOCK_DGRAM)
+            sock.sendto(_fj.dumps({"cmd": "set_fx_chain", "slot_id": slot_id, "fx_chain": chain}).encode("utf-8"), ("127.0.0.1", 18765))
+            sock.close()
+        except Exception:
+            pass
+        return {"ok": True, "slot_id": slot_id, "fx_chain": chain}
+
+    @app.get("/api/neuro/fx_chain")
+    async def neuro_fx_chain_get():
+        import json as _fj
+        from pathlib import Path as _FP
+        state_path = _FP("/opt/synapsNEURO/.fx_chains.json")
+        chains = {}
+        if state_path.exists():
+            try: chains = _fj.loads(state_path.read_text(encoding="utf-8"))
+            except Exception: chains = {}
+        return {"ok": True, "chains": chains}
+
     @app.post("/api/neuro/master_gain")
     async def neuro_master_gain_post(req: Request):
         import json as _mgw
@@ -970,6 +1003,14 @@ def create_app(runner) -> FastAPI:
         data = await req.json()
         v = max(0.0, min(2.0, float(data.get("master_gain", 1.0))))
         _MGP("/opt/synapsNEURO/.master_gain.json").write_text(_mgw.dumps({"master_gain": v}) + "\n", encoding="utf-8")
+        if bool(data.get("panic_mute", False)) or v == 0.0 and bool(data.get("mute_all", False)):
+            try:
+                import socket as _fs
+                sock = _fs.socket(_fs.AF_INET, _fs.SOCK_DGRAM)
+                sock.sendto(b'{"cmd":"panic_mute"}', ("127.0.0.1", 18765))
+                sock.close()
+            except Exception:
+                pass
         return {"ok": True, "master_gain": v}
 
     @app.get("/api/neuro/s0/schema")

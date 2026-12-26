@@ -81,7 +81,31 @@
     background: rgba(255, 174, 56, 0.14);
   }
 
-</style>
+
+      body.hide-s1-s3 .synaps-swap-hidden { display: none !important; }
+      body.hide-s1-s3 .synaps-swap-s0-only { grid-template-columns: 1fr !important; }
+
+    </style>
+
+    <style id="synaps-graph-sync-style">
+      body.hide-s1-s3 [data-slot="s1"],
+      body.hide-s1-s3 [data-slot="s2"],
+      body.hide-s1-s3 [data-slot="s3"],
+      body.hide-s1-s3 .slot-card[data-sid="s1"],
+      body.hide-s1-s3 .slot-card[data-sid="s2"],
+      body.hide-s1-s3 .slot-card[data-sid="s3"] { display: none !important; }
+    </style>
+
+
+    <style id="synaps-swap-s0-stable-style">
+      body.hide-s1-s3 .synaps-swap-s0-only {
+        grid-template-columns: 1fr !important;
+      }
+      body.hide-s1-s3 .synaps-swap-s0-only > :nth-child(n+2) {
+        display: none !important;
+      }
+    </style>
+
 </head>
 <body>
   <canvas id="bio-gl"></canvas>
@@ -313,6 +337,13 @@ function ensureStripsOnce(slots) {
     async function setAllMute(m) {
       allMuted = m;
       await ctrl({type:"brain_control",mode:"manual_override"});
+      try {
+        await fetch("/api/neuro/master_gain", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(m ? {master_gain: 0.0, panic_mute: true, mute_all: true} : {master_gain: 0.35, panic_mute: false, mute_all: false})
+        });
+      } catch (_) {}
       for (const sid of ["s0","s1","s2","s3"]) {
         const cur = effectiveSlots().find(x=>x.slot_id===sid);
         const payload = m ? {slot_id:sid,mute:true} : {slot_id:sid,mute:false,gain:(cur && Number(cur.gain)>0.01)?Number(cur.gain):0.5};
@@ -403,61 +434,84 @@ function ensureStripsOnce(slots) {
       if (gl) { gl.uniform2f(lRes,glc.width,glc.height); gl.uniform1f(lT,t); gl.uniform1f(lRms,uRms); gl.uniform1f(lPeak,uPeak); gl.uniform1f(lDim,uDim); gl.uniform4f(lSlots,slotRms[0],slotRms[1],slotRms[2],slotRms[3]); gl.drawArrays(gl.TRIANGLES,0,6); }
       const w=mc.width,h=mc.height,slots=effectiveSlots();
       mctx.clearRect(0,0,w,h);
-      const fx=[{x:w*0.56,y:h*0.30,lbl:"SAT"},{x:w*0.56,y:h*0.70,lbl:"TAPE"}], mx=w*0.87, my=h*0.5;
+      const fx=[{x:w*0.70,y:h*0.30,lbl:"MASTER"},{x:w*0.70,y:h*0.70,lbl:"SHM"}], mx=w*0.89, my=h*0.5;
+      const s0 = slots[0] || { slot_id: "s0", mute: false, gain: 0.8, send_sat: 0.1, send_space: 0.2 };
+      const s0x = w*0.14, s0y = h*0.50;
+      const rawChain = (window.fxState && Array.isArray(window.fxState.s0)) ? window.fxState.s0 : [];
+      const chainLabels = rawChain.map(x => String(x).replace(/^chain_/, "").replace(/\.synapsdsp$/, ""));
 
-      // Anastomose-Netz zwischen den Slots
-      for (let i=0;i<slots.length;i++){
-        if(slots[i].mute)continue;
-        const ay=h*(0.16+i*0.22)+Math.sin(t*0.7+i)*8, ax=w*0.14;
-        for (let j=i+1;j<slots.length;j++){
-          if(slots[j].mute)continue;
-          const by=h*(0.16+j*0.22)+Math.cos(t*0.6+j)*8;
-          const grad=mctx.createLinearGradient(ax,ay,ax,by);
-          grad.addColorStop(0,"rgba(0,229,255,0.28)"); grad.addColorStop(0.5,"rgba(176,102,255,0.42)"); grad.addColorStop(1,"rgba(18,245,160,0.28)");
-          mctx.strokeStyle=grad; mctx.lineWidth=1.6;
-          mctx.beginPath(); mctx.moveTo(ax,ay);
-          mctx.bezierCurveTo(w*0.26+Math.sin(t+i+j)*28,(ay+by)*0.4,w*0.24-Math.cos(t+i)*24,(ay+by)*0.65,ax,by);
-          mctx.stroke();
-        }
+      // FX-Insert-Knoten in der Mitte zwischen s0 und SHM aufbauen
+      const fxNodes = chainLabels.map((lbl, idx) => {
+        const frac = (idx + 1) / (chainLabels.length + 1);
+        return {
+          x: s0x + (fx[0].x - s0x) * (0.28 + frac * 0.42),
+          y: h * (0.32 + ((idx % 2 === 0 ? -1 : 1) * 0.08 * Math.ceil((idx + 1) / 2))),
+          lbl
+        };
+      });
+
+      // Signalpfad: s0 -> [FX1 -> FX2 -> ...] -> SAT / TAPE -> OUT
+      let prevX = s0x, prevY = s0y;
+      mctx.save();
+      for (let i = 0; i < fxNodes.length; i++) {
+        const n = fxNodes[i];
+        mctx.strokeStyle = s0.mute ? "rgba(120,130,145,0.22)" : "rgba(56,232,200,0.65)";
+        mctx.lineWidth = s0.mute ? 1.2 : 2.4;
+        mctx.beginPath();
+        mctx.moveTo(prevX, prevY);
+        mctx.bezierCurveTo((prevX + n.x) * 0.5, prevY, (prevX + n.x) * 0.5, n.y, n.x, n.y);
+        mctx.stroke();
+        prevX = n.x;
+        prevY = n.y;
       }
 
-      // Organische Hauptranken + Sporen
-      slots.forEach((s,i)=>{
-        const sy=h*(0.16+i*0.22)+Math.sin(t*0.7+i)*8, sx=w*0.14;
-        const r=s.mute?0:Number(s.rms||0.08)*s.gain, dst=fx[i%2];
-        const bend = (i % 2 === 0 ? 1 : -1) * (28 + r * 40);
-        const col = s.mute ? "rgba(147,164,199,0.16)" : (i===0?"rgba(0,229,255,0.78)":i===1?"rgba(255,157,46,0.74)":i===2?"rgba(18,245,160,0.76)":"rgba(176,102,255,0.76)");
-        drawOrganicTendril(sx, sy, dst.x, dst.y, bend, col, 1.8 + r*12, t*1.4 + i*1.7);
-        if(!s.mute){
-          for(let k=0;k<5;k++){
-            const p=(t*0.28+i*0.21+k*0.2)%1;
-            const px=sx+(dst.x-sx)*p;
-            const py=sy+(dst.y-sy)*p+Math.sin(p*Math.PI*2+t*1.4+i*1.7)*bend*Math.sin(p*Math.PI)*0.55;
-            mctx.fillStyle="rgba(255,255,255,0.92)";
-            mctx.beginPath(); mctx.arc(px,py,2.2+r*4,0,Math.PI*2); mctx.fill();
-          }
-        }
-        // Organischer Soma-Kern mit Halo
-        const rad=18+Math.min(18,r*48);
-        const halo=mctx.createRadialGradient(sx,sy,rad*0.2,sx,sy,rad*2.2);
-        halo.addColorStop(0,s.mute?"rgba(255,37,87,0.35)":"rgba(0,229,255,0.34)");
-        halo.addColorStop(1,"rgba(0,0,0,0)");
-        mctx.fillStyle=halo; mctx.beginPath(); mctx.arc(sx,sy,rad*2.2,0,Math.PI*2); mctx.fill();
-        mctx.fillStyle=s.mute?"rgba(255,37,87,0.24)":"rgba(10,16,32,0.88)";
-        mctx.strokeStyle=s.mute?"#ff2557":"#00e5ff"; mctx.lineWidth=2.2;
-        mctx.beginPath(); mctx.arc(sx,sy,rad,0,Math.PI*2); mctx.fill(); mctx.stroke();
-        mctx.fillStyle="#f3f7ff"; mctx.font="11px monospace"; mctx.fillText(s.slot_id,sx-10,sy+4);
-      });
+      // Sends von letztem FX-Knoten (oder s0) zu SAT und TAPE
+      const sends = [
+        { node: fx[0], amt: Number(s0.send_sat ?? 0.25), color: "rgba(245,158,11,0.72)" },
+        { node: fx[1], amt: Number(s0.send_space ?? 0.25), color: "rgba(168,85,247,0.72)" }
+      ];
+      for (const s of sends) {
+        if (s0.mute) continue;
+        mctx.strokeStyle = s.color;
+        mctx.lineWidth = 1.4 + Math.min(3.0, Math.max(0.4, s.amt * 3.5));
+        mctx.beginPath();
+        mctx.moveTo(prevX, prevY);
+        mctx.bezierCurveTo((prevX + s.node.x) * 0.5, prevY, (prevX + s.node.x) * 0.5, s.node.y, s.node.x, s.node.y);
+        mctx.stroke();
 
-      fx.forEach((n,idx)=>{
-        drawOrganicTendril(n.x,n.y,mx,my,(idx===0?-1:1)*20,idx===0?"rgba(255,157,46,0.82)":"rgba(176,102,255,0.82)",2.4+uRms*9,t*1.1+idx);
-        mctx.fillStyle="rgba(16,22,40,0.92)"; mctx.strokeStyle=idx===0?"#ff9d2e":"#b066ff"; mctx.lineWidth=2.2;
-        mctx.beginPath(); mctx.arc(n.x,n.y,24,0,Math.PI*2); mctx.fill(); mctx.stroke();
-        mctx.fillStyle="#f3f7ff"; mctx.fillText(n.lbl,n.x-14,n.y+4);
-      });
-      mctx.strokeStyle="#12f5a0"; mctx.fillStyle="rgba(18,245,160,0.18)"; mctx.lineWidth=2.6;
-      mctx.beginPath(); mctx.arc(mx,my,31+Math.min(18,uRms*52),0,Math.PI*2); mctx.fill(); mctx.stroke();
-      mctx.fillStyle="#f3f7ff"; mctx.fillText("OUT",mx-12,my+4);
+        // Bus -> OUT
+        mctx.beginPath();
+        mctx.moveTo(s.node.x, s.node.y);
+        mctx.lineTo(mx, my);
+        mctx.stroke();
+      }
+
+      // Knoten zeichnen: s0
+      const drawPill = (x, y, text, stroke, fill) => {
+        mctx.fillStyle = fill || "rgba(10,16,24,0.92)";
+        mctx.strokeStyle = stroke || "rgba(120,220,200,0.8)";
+        mctx.lineWidth = 1.6;
+        mctx.beginPath();
+        mctx.roundRect(x - 36, y - 13, 72, 26, 6);
+        mctx.fill();
+        mctx.stroke();
+        mctx.fillStyle = "#e6f5f2";
+        mctx.font = "11px monospace";
+        mctx.textAlign = "center";
+        mctx.textBaseline = "middle";
+        mctx.fillText(text, x, y);
+      };
+
+      drawPill(s0x, s0y, s0.mute ? "s0 MUTE" : "s0", s0.mute ? "#ef4444" : "#22d3ee");
+      for (const n of fxNodes) {
+        drawPill(n.x, n.y, n.lbl.slice(0, 10), "#34d399");
+      }
+      drawPill(fx[0].x, fx[0].y, "MASTER", "#f59e0b");
+      drawPill(fx[1].x, fx[1].y, "SHM", "#a855f7");
+      drawPill(mx, my, "OUT", "#38bdf8");
+      mctx.restore();
+
+      
       requestAnimationFrame(loop);
     }
     requestAnimationFrame(loop);
@@ -1248,13 +1302,13 @@ function ensureStripsOnce(slots) {
     ctx.clearRect(0, 0, w, h);
 
     const latest = state.latest || {};
-    const slots = Array.isArray(latest.slots) ? latest.slots : [];
+    const slots = Array.isArray(latest.slots) ? latest.slots : []; const edgeSlots = document.body.classList.contains("hide-s1-s3") ? slots.slice(0, 1) : slots;
     const mode = state.cable_control_mode || latest.mode || "auto";
     document.getElementById("edge-mode-badge").textContent = "mode:" + mode;
 
     const leftX = 36, rightX = w - 46;
     const busY = [h * 0.30, h * 0.72];
-    const busLabels = ["SAT", "TAPE"];
+    const busLabels = ["MASTER", "SHM"];
 
     // Bus nodes
     busLabels.forEach((lbl, idx) => {
@@ -1651,5 +1705,196 @@ function ensureStripsOnce(slots) {
 })();
 </script>
 <!-- SYNAPS_DOCK_DRAG_PATCH_END -->
+
+    <div id="synapsFxDrawer" style="position:fixed;right:14px;bottom:54px;z-index:40;width:320px;background:rgba(10,14,20,.94);border:1px solid rgba(120,220,200,.28);border-radius:10px;padding:10px;color:#dce8e6;font:12px/1.4 monospace;display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <strong>FX CHAIN (<span id="fx-slot-lbl">s0</span>)</strong>
+        <button type="button" onclick="toggleFxDrawer(false)" style="cursor:pointer;">x</button>
+      </div>
+      <div style="display:flex;gap:6px;margin-bottom:6px;">
+        <select id="fx-slot-sel" onchange="loadFxChainUI()" style="flex:1;background:#0f1620;color:#fff;border:1px solid #355;">
+          <option value="s0">s0</option><option value="s1">s1</option><option value="s2">s2</option><option value="s3">s3</option>
+        </select>
+        <select id="fx-mod-sel" style="flex:1.6;background:#0f1620;color:#fff;border:1px solid #355;">
+          <option value="chain_saturator.synapsdsp">chain_saturator.synapsdsp</option>
+          <option value="chain_comp.synapsdsp">chain_comp.synapsdsp</option>
+          <option value="chain_filter.synapsdsp">chain_filter.synapsdsp</option>
+          <option value="chain_chorus.synapsdsp">chain_chorus.synapsdsp</option>
+          <option value="chain_delay.synapsdsp">chain_delay.synapsdsp</option>
+          <option value="chain_phaser.synapsdsp">chain_phaser.synapsdsp</option>
+          <option value="chain_reverb.synapsdsp">chain_reverb.synapsdsp</option>
+          <option value="chain_bitcrusher.synapsdsp">chain_bitcrusher.synapsdsp</option>
+          <option value="chain_duck.synapsdsp">chain_duck.synapsdsp</option>
+        </select>
+        <button type="button" onclick="addFxInsert()" style="cursor:pointer;">+</button>
+      </div>
+      <div id="fx-chain-list" style="min-height:42px;margin-bottom:6px;"></div>
+      <div style="display:flex;gap:6px;">
+        <button type="button" onclick="applyFxChainUI()" style="flex:1;cursor:pointer;">APPLY</button>
+        <button type="button" onclick="clearFxChainUI()" style="cursor:pointer;">CLEAR</button>
+      </div>
+    </div>
+    <script>
+      let fxState = {}; window.fxState = fxState;
+      function toggleFxDrawer(force) {
+        const el = document.getElementById("synapsFxDrawer");
+        if (!el) return;
+        const show = (typeof force === "boolean") ? force : (el.style.display === "none");
+        el.style.display = show ? "block" : "none";
+        if (show) loadFxChainUI();
+      }
+      async function loadFxChainUI() {
+        const sid = document.getElementById("fx-slot-sel")?.value || "s0";
+        document.getElementById("fx-slot-lbl").textContent = sid;
+        try {
+          const r = await fetch("/api/neuro/fx_chain");
+          const d = await r.json();
+          fxState = d.chains || {}; window.fxState = fxState;
+        } catch (_) {}
+        if (!Array.isArray(fxState[sid])) fxState[sid] = [];
+        renderFxChainList();
+      }
+      function renderFxChainList() {
+        const sid = document.getElementById("fx-slot-sel")?.value || "s0";
+        const box = document.getElementById("fx-chain-list");
+        const arr = fxState[sid] || [];
+        box.innerHTML = arr.length
+          ? arr.map((m, i) => `<div style="display:flex;justify-content:space-between;padding:2px 0;"><span>${i+1}. ${m}</span><button type="button" onclick="removeFxInsert(${i})">-</button></div>`).join("")
+          : `<div style="opacity:.6;">leer (bypass)</div>`;
+      }
+      function addFxInsert() {
+        const sid = document.getElementById("fx-slot-sel")?.value || "s0";
+        const mod = document.getElementById("fx-mod-sel")?.value;
+        if (!mod) return;
+        fxState[sid] = fxState[sid] || [];
+        fxState[sid].push(mod);
+        renderFxChainList();
+      }
+      function removeFxInsert(idx) {
+        const sid = document.getElementById("fx-slot-sel")?.value || "s0";
+        (fxState[sid] || []).splice(idx, 1);
+        renderFxChainList();
+      }
+      async function clearFxChainUI() {
+        const sid = document.getElementById("fx-slot-sel")?.value || "s0";
+        fxState[sid] = [];
+        await applyFxChainUI();
+      }
+      async function applyFxChainUI() {
+        const sid = document.getElementById("fx-slot-sel")?.value || "s0";
+        const chain = fxState[sid] || [];
+        await fetch("/api/neuro/fx_chain", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({slot_id: sid, fx_chain: chain})
+        });
+        renderFxChainList();
+      }
+      (() => {
+        const dimBtn = document.getElementById("btn-dim");
+        if (dimBtn && !document.getElementById("btn-fx-drawer")) {
+          const b = document.createElement("button");
+          b.id = "btn-fx-drawer";
+          b.type = "button";
+          b.textContent = "FX CHAIN";
+          b.onclick = () => toggleFxDrawer();
+          dimBtn.insertAdjacentElement("afterend", b);
+        }
+      })();
+    </script>
+    <script id="synaps-graph-sync-script">
+      (() => {
+        document.body.classList.add("hide-s1-s3");
+
+        function hideSecondarySlotLabels() {
+          document.querySelectorAll("button, div, span, text").forEach(el => {
+            if (el.children.length === 0) {
+              const t = (el.textContent || "").trim();
+              if (t === "s1" || t === "s2" || t === "s3") {
+                const host = el.closest(".slot-strip, .slot-box, .node, g") || el;
+                if (host && host !== document.body && !host.closest("#synapsFxDrawer")) {
+                  host.style.opacity = "0.15";
+                }
+              }
+            }
+          });
+        }
+
+        async function refreshGraphLegend() {
+          const leg = document.getElementById("synaps-signal-legend");
+          if (!leg) return;
+          try {
+            const r = await fetch("/api/neuro/fx_chain", {cache: "no-store"});
+            const d = await r.json();
+            const chains = d.chains || {};
+            const s0fx = Array.isArray(chains.s0) ? chains.s0.map(x => x.replace(/^chain_/, "").replace(/\.synapsdsp$/, "")) : [];
+            const fxPart = s0fx.length ? s0fx.join(" → ") : "bypass";
+            leg.textContent = `s0 → [${fxPart}] → SHM → OUT`;
+          } catch (_) {}
+        }
+
+        setInterval(() => { hideSecondarySlotLabels(); refreshGraphLegend(); }, 1500);
+        setTimeout(() => { hideSecondarySlotLabels(); refreshGraphLegend(); }, 300);
+      })();
+    </script>
+
+
+    
+    <script id="synaps-swap-s0-hook">
+      (() => {
+        document.body.classList.add("hide-s1-s3");
+        const mark = () => {
+          document.querySelectorAll("div, section").forEach(el => {
+            if (el.id === "synapsFxDrawer" || el.closest("#synapsFxDrawer")) return;
+            if (el.children.length === 4) {
+              const t = (el.textContent || "");
+              if (/\bS0\b/.test(t) && /\bS1\b/.test(t) && /\bS2\b/.test(t) && /\bS3\b/.test(t)) {
+                el.classList.add("synaps-swap-s0-only");
+              }
+            }
+          });
+        };
+        const obs = new MutationObserver(mark);
+        obs.observe(document.body, { childList: true, subtree: true });
+        mark();
+      })();
+    </script>
+
+
+    <script id="synaps-edge-s0-only-script">
+      (() => {
+        function pruneEdgePanel() {
+          if (!document.body.classList.contains("hide-s1-s3")) return;
+          const header = Array.from(document.querySelectorAll("div, span, h2, h3, strong"))
+            .find(el => (el.textContent || "").includes("EDGE") && (el.textContent || "").includes("ROUTING"));
+          const panel = header ? (header.closest("section, aside, div[class*='panel'], div[class*='card']") || header.parentElement?.parentElement) : null;
+          if (!panel) return;
+
+          // Textzeilen für s1/s2/s3 ausblenden
+          panel.querySelectorAll("div, li, p, tr").forEach(el => {
+            if (el.children.length > 2) return;
+            const t = (el.textContent || "").trim();
+            if (/^(s[1-3])\b/.test(t) && (t.includes("g:") || t.includes("MUTE") || t.includes("synapsdsp"))) {
+              el.style.display = "none";
+            }
+          });
+
+          // SVG-Knoten/Linien für s1-s3 im Edge-Panel ausblenden
+          panel.querySelectorAll("svg circle, svg ellipse, svg text, svg path, svg line").forEach(el => {
+            const cy = Number(el.getAttribute("cy") || el.getAttribute("y") || el.getAttribute("y1") || 0);
+            const txt = (el.textContent || "").trim();
+            if (txt === "s1" || txt === "s2" || txt === "s3" || cy > 115) {
+              el.style.display = "none";
+            }
+          });
+        }
+        const root = document.body;
+        if (root) {
+          new MutationObserver(pruneEdgePanel).observe(root, { childList: true, subtree: true });
+          pruneEdgePanel();
+        }
+      })();
+    </script>
+
 </body>
 </html>
