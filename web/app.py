@@ -543,6 +543,29 @@ def create_app(runner) -> FastAPI:
             msg = str(exc).replace('"', "'")
             return 502, f'{{"error":"bridge_unreachable","detail":"{msg}"}}'.encode("utf-8")
 
+    @app.get("/api/neuro/tensor")
+    def api_neuro_tensor():
+        st = {}
+        try:
+            code, raw = _neuro_forward("GET", "/api/neuro/state")
+            if code == 200 and raw:
+                st = json.loads(raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw)
+        except Exception:
+            st = {}
+        latest = st.get("latest") if isinstance(st, dict) else {}
+        slots = latest.get("slots") if isinstance(latest, dict) else []
+        s0 = slots[0] if slots else {}
+        return {
+            "ok": True,
+            "seq": latest.get("seq", 0),
+            "mode": latest.get("mode") or st.get("mode") or "semi_autonomous",
+            "rms": s0.get("rms", 0.0),
+            "peak": s0.get("peak", 0.0),
+            "bundle": s0.get("bundle", ""),
+            "bridge_connected": bool(st.get("connected", False)),
+            "last_brain_ts": st.get("last_brain_ts"),
+        }
+
     @app.get("/api/neuro/state")
     def api_neuro_state_proxy():
         code, raw = _neuro_forward("GET", "/api/neuro/state")
@@ -1003,7 +1026,7 @@ def create_app(runner) -> FastAPI:
         data = await req.json()
         v = max(0.0, min(2.0, float(data.get("master_gain", 1.0))))
         _MGP("/opt/synapsNEURO/.master_gain.json").write_text(_mgw.dumps({"master_gain": v}) + "\n", encoding="utf-8")
-        if bool(data.get("panic_mute", False)) or v == 0.0 and bool(data.get("mute_all", False)):
+        if bool(data.get("panic_mute", False)) or bool(data.get("mute_all", False)) or v <= 0.001:
             try:
                 import socket as _fs
                 sock = _fs.socket(_fs.AF_INET, _fs.SOCK_DGRAM)
@@ -1174,6 +1197,16 @@ def create_app(runner) -> FastAPI:
                 cur_disk["slots"] = disk_slots
                 if isinstance(data.get("master_fx"), dict):
                     cur_disk["master_fx"] = data["master_fx"]
+                try:
+                    _mg_v = data["master_fx"].get("gain", data["master_fx"].get("master_gain"))
+                    if _mg_v is not None:
+                        _mg_f = max(0.0, min(2.0, float(_mg_v)))
+                        _mg_path = _SPath("/opt/synapsNEURO/.master_gain.json")
+                        _mg_tmp = _mg_path.with_suffix(".tmp")
+                        _mg_tmp.write_text(_sjson.dumps({"master_gain": _mg_f}), encoding="utf-8")
+                        _mg_tmp.replace(_mg_path)
+                except Exception:
+                    pass
                 tmp = ov_path.with_suffix(".tmp")
                 tmp.write_text(_sjson.dumps(cur_disk), encoding="utf-8")
                 tmp.replace(ov_path)

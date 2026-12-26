@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0.0",
+  "brain_endpoint": {
+    "ws": "ws://10.1.1.190:8765/ws",
+    "http": "http://10.1.1.190:8766",
+    "reconnect_ms": 2000,
+    "ring_buffer_frames": 4096
+  },
+  "modes": ["autonomous", "semi_autonomous", "autopilot", "manual_override"],
+  "guardrails": {
+    "max_slew_per_sec": 0.35,
+    "hard_mute_level": 0.005,
+    "dc_cutoff_hz": 20.0,
+    "limiter_ceiling_db": -1.0
+  },
+  "tensor_scopes": ["slot", "fx", "bus:main"],
+  "tensor_fields": [
+    "rms",
+    "peak",
+    "crest",
+    "centroid_hz",
+    "bands_8",
+    "dc_offset",
+    "clip_count",
+    "param_delta_norm",
+    "slew_clamped",
+    "ghost_params"
+  ]
+}

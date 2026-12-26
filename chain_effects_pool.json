@@ -1,0 +1,16 @@
+{
+  "mod_root": "/opt/synapsDSP/modules",
+  "count": 9,
+  "source": "chain_*",
+  "modules": [
+    "chain_bitcrusher.synapsdsp",
+    "chain_chorus.synapsdsp",
+    "chain_comp.synapsdsp",
+    "chain_delay.synapsdsp",
+    "chain_duck.synapsdsp",
+    "chain_filter.synapsdsp",
+    "chain_phaser.synapsdsp",
+    "chain_reverb.synapsdsp",
+    "chain_saturator.synapsdsp"
+  ]
+}

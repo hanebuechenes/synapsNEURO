@@ -1,0 +1,1 @@
+{"ts": 1798293812.876345, "mode": "manual_override", "policy": "pool_cycle", "reason": "crest_db=-18.3 / clips=0 -> Gain gedrosselt", "action": "set_mixer", "slot_id": null, "bundle": null, "cooldown_rem": 0.0, "bad_crest_ticks": 0, "bad_corr_ticks": 0, "locked_slots": ["s0"]}

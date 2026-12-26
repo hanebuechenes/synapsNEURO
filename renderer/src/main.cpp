@@ -745,14 +745,19 @@ public:
                 bus_r[k] = dry_r;
             }
         }
-                const float mg = any_unmuted ? read_cached_master_gain() : 0.0f;
+                static float smooth_mg = 0.0f;
+                const float target_mg = any_unmuted ? read_cached_master_gain() : 0.0f;
+                const float inv_tanh = 1.0f / std::tanh(1.15f);
+                const float step = 0.06f / static_cast<float>(kBlock); // weiches Rampen gegen Zipper/Sprünge
                 double mg_sum_sq = 0.0;
                 float mg_peak = 0.0f;
                 uint32_t mg_clips = 0;
                 for (int k = 0; k < kBlock; ++k) {
-                    float l = std::tanh(bus_l[k] * mg * 1.15f) / std::tanh(1.15f);
-                    float r = std::tanh(bus_r[k] * mg * 1.15f) / std::tanh(1.15f);
-                    if (!any_unmuted || mg <= 0.0001f) { l = 0.0f; r = 0.0f; }
+                    smooth_mg += (target_mg - smooth_mg) * step;
+                    if (target_mg <= 0.0001f && smooth_mg < 0.0005f) smooth_mg = 0.0f;
+                    const float mg = smooth_mg;
+                    float l = (mg <= 0.0001f) ? 0.0f : (std::tanh(bus_l[k] * mg * 1.15f) * inv_tanh);
+                    float r = (mg <= 0.0001f) ? 0.0f : (std::tanh(bus_r[k] * mg * 1.15f) * inv_tanh);
                     bus_l[k] = l;
                     bus_r[k] = r;
                     double mono = 0.5 * (static_cast<double>(l) + static_cast<double>(r));
@@ -832,10 +837,7 @@ int main() {
     RendererEngine engine(48000.0, 256);
     const fs::path mod_root = "/opt/synapsDSP/modules";
     const std::vector<std::pair<std::string, std::string>> defaults = {
-        {"s0", "botanica.synapsdsp"},
-        {"s1", "biorhythm.synapsdsp"},
-        {"s2", "subterranea.synapsdsp"},
-        {"s3", "boltzmann_wash.synapsdsp"}
+        {"s0", "botanica.synapsdsp"}
     };
 
     for (const auto& [slot_id, name] : defaults) {
@@ -915,7 +917,7 @@ int main() {
             if (!rc.cmd.empty()) {
                 engine.enqueue_cmd(rc);
             } else {
-                if (msg.find("\"mode\":\"autopilot\"") != std::string::npos) engine.set_mode("autopilot");
+                if (msg.find("\"mode\":\"autopilot\"") != std::string::npos) engine.set_mode("semi_autonomous");
                 else if (msg.find("\"mode\":\"brain\"") != std::string::npos) engine.set_mode("brain");
                 else if (msg.find("\"mode\":\"semi_autonomous\"") != std::string::npos || msg.find("\"mode\":\"co-pilot\"") != std::string::npos) engine.set_mode("semi_autonomous");
                 else if (msg.find("\"mode\":\"manual_override\"") != std::string::npos) engine.set_mode("manual_override");

@@ -1,0 +1,3 @@
+/opt/synapsNEURO/renderer/build/CMakeFiles/synaps_dsp_renderer.dir
+/opt/synapsNEURO/renderer/build/CMakeFiles/edit_cache.dir
+/opt/synapsNEURO/renderer/build/CMakeFiles/rebuild_cache.dir

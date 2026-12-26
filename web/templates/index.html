@@ -113,6 +113,685 @@
       body.hide-s1-s3 [data-edge-slot="s3"] { display: none !important; }
     </style>
 
+
+    <style id="synaps-sw-item-fix">
+      .sw-picker .sw-list, .sw-picker [id*="list"] {
+        max-height: 260px !important;
+        overflow-y: auto !important;
+      }
+      .sw-item {
+        min-height: 28px !important;
+        line-height: 1.35 !important;
+        flex: 0 0 auto !important;
+      }
+    </style>
+
+
+<style id="synaps-final-rack-css">
+  @keyframes synapsLed { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.3;transform:scale(.8)} }
+
+  html, body {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    box-sizing: border-box !important;
+  }
+
+  .hud {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    padding: 10px 14px !important;
+    box-sizing: border-box !important;
+  }
+
+  header.bar {
+    width: 100% !important;
+    max-width: 100% !important;
+    border-radius: 12px !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Alle Legacy-Overlays komplett aus */
+  #synaps-overlay-dock, #dock-btn-swap, #dock-btn-edge, #dock-btn-shm,
+  #hdr-view-pills, .synaps-dock-btn, [id^="btn-overlay-"],
+  #overlay, .overlay, #overlay-edge, #overlay-shm,
+  #synaps-swap-drawer, .synaps-overlay-panel, [id*="swap-drawer"] {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+
+  /* 6 feste Spalten oben */
+  #hdr-drawers {
+    position: relative !important;
+    z-index: 25 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    padding: 6px !important;
+    background: rgba(5, 9, 18, 0.94) !important;
+    border: 1px solid rgba(125, 249, 255, 0.22) !important;
+    border-radius: 10px !important;
+    box-sizing: border-box !important;
+  }
+  @media (max-width: 1350px) {
+    #hdr-drawers { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  }
+  @media (max-width: 780px) {
+    #hdr-drawers { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  }
+
+  .hdr-drawer {
+    position: static !important;
+    transform: none !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    border-radius: 7px !important;
+    border: 1px solid rgba(125, 249, 255, 0.22) !important;
+    background: rgba(10, 16, 28, 0.93) !important;
+    box-sizing: border-box !important;
+  }
+  .hdr-drawer-btn {
+    width: 100% !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    gap: 4px !important;
+    padding: 5px 8px !important;
+    background: transparent !important;
+    color: var(--text, #e6f1ff) !important;
+    border: 0 !important;
+    font: 700 10px/1.15 ui-monospace, monospace !important;
+    cursor: pointer !important;
+  }
+  .hdr-drawer-body {
+    display: none;
+    padding: 6px 8px !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    max-height: 175px;
+    overflow: auto;
+    font-size: 10px !important;
+  }
+  .hdr-drawer.open .hdr-drawer-body { display: block !important; }
+
+  .rack-led {
+    display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px;
+    background: #00e5ff; box-shadow: 0 0 6px #00e5ff; animation: synapsLed 1.3s ease-in-out infinite;
+  }
+  .rack-led.ok { background: #10b981; box-shadow: 0 0 6px #10b981; }
+  .rack-led.warn { background: #ffae38; box-shadow: 0 0 6px #ffae38; }
+
+  .rack-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; margin-bottom: 4px; }
+  .rack-grid button, .rack-grid select, .rack-input {
+    font-size: 9.5px !important; padding: 3px 5px !important; min-width: 0;
+    border-radius: 4px; border: 1px solid rgba(125,249,255,0.28);
+    background: #0c121d; color: #e6f1ff; box-sizing: border-box;
+  }
+  .rack-input { width: 100%; margin-bottom: 4px; font-family: ui-monospace, monospace; }
+  #tensor-spark { width: 100% !important; height: 34px !important; display: block; background: rgba(0,0,0,0.38); border-radius: 4px; }
+
+  /* Graph-Bühne */
+  .stage {
+    width: 100% !important;
+    min-height: 360px !important;
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    box-sizing: border-box !important;
+  }
+  #myzel { width: 100% !important; height: 360px !important; min-height: 320px !important; box-sizing: border-box !important; }
+
+  /* Untere Mixer-Leiste: s0-Stack (inkl. s0-Leiste darüber) + Master Stereo */
+  #strips, .dock {
+    width: 100% !important;
+    max-width: 100% !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+    align-items: flex-end !important;
+    box-sizing: border-box !important;
+  }
+  #s0-stack-wrap {
+    flex: 1 1 420px !important;
+    min-width: 300px !important;
+    max-width: 640px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+  }
+  .dock > .strip, #strips > .strip {
+    flex: 1 1 280px !important;
+    min-width: 240px !important;
+  }
+
+  #s0-mixer-rack {
+    width: 100% !important;
+    padding: 7px 9px !important;
+    border-radius: 8px !important;
+    border: 1px solid rgba(125,249,255,0.28) !important;
+    background: rgba(8,14,26,0.95) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 5px !important;
+    box-sizing: border-box !important;
+  }
+  .s0-bar-title { display:flex; justify-content:space-between; font:700 10px/1.1 monospace; color:#e6f1ff; }
+  .s0-bar-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; gap:4px; }
+  .s0-bar-row select, .s0-bar-row button { font:9.5px/1.1 monospace; padding:3px 6px; border-radius:5px; border:1px solid rgba(125,249,255,0.28); background:#0c1424; color:#e6f1ff; cursor:pointer; min-width:0; }
+  .s0-fx-chips { display:flex; flex-wrap:wrap; gap:3px; max-height:46px; overflow-y:auto; }
+  .s0-fx-chip { font:9px/1.1 monospace; padding:2px 5px; border-radius:999px; border:1px solid rgba(125,249,255,0.22); background:#0b1220; color:#cfe0f5; cursor:pointer; }
+  .s0-fx-chip.active { border-color:#00e5ff; background:rgba(0,229,255,0.22); color:#fff; }
+  .s0-slider-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+  .s0-slider-cell { display:flex; flex-direction:column; gap:2px; font:9px/1 monospace; color:#b9cde6; }
+  .s0-slider-cell > span { display:flex; justify-content:space-between; }
+  .s0-slider-cell input[type="range"] { width:100%; margin:0; height:12px; }
+</style>
+<style id="synaps-vmix-css">
+  #mixer-stage-wrap {
+    width: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    box-sizing: border-box !important;
+  }
+  #vmix-grid {
+    width: 100% !important;
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    gap: 8px !important;
+    align-items: stretch !important;
+    box-sizing: border-box !important;
+  }
+  @media (max-width: 960px) {
+    #vmix-grid { grid-template-columns: 1fr !important; }
+  }
+  .vmix-col {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    min-width: 0 !important;
+  }
+  .vmix-opts, .vmix-strip {
+    border-radius: 8px !important;
+    border: 1px solid rgba(125,249,255,.24) !important;
+    background: rgba(10,16,28,.94) !important;
+    padding: 8px 10px !important;
+    box-sizing: border-box !important;
+  }
+  .vmix-hdr {
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    gap: 8px !important;
+    font: 700 10px/1.2 ui-monospace, monospace !important;
+    color: #e6f1ff !important;
+    margin-bottom: 6px !important;
+  }
+  .vmix-controls {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr) auto !important;
+    gap: 5px !important;
+    align-items: center !important;
+    margin-bottom: 6px !important;
+  }
+  .vmix-controls.master-mode {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  .vmix-controls select, .vmix-controls button {
+    font: 9.5px/1.15 ui-monospace, monospace !important;
+    padding: 4px 6px !important;
+    border-radius: 5px !important;
+    border: 1px solid rgba(125,249,255,.28) !important;
+    background: #0c1424 !important;
+    color: #e6f1ff !important;
+    cursor: pointer !important;
+    min-width: 0 !important;
+  }
+  .vmix-controls button.active {
+    border-color: #00e5ff !important;
+    background: rgba(0,229,255,.22) !important;
+    color: #fff !important;
+  }
+  .vmix-meta {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 5px !important;
+    font: 9.5px/1.2 ui-monospace, monospace !important;
+    color: #b9cde6 !important;
+  }
+  .vmix-meta > div {
+    padding: 4px 6px !important;
+    border-radius: 5px !important;
+    border: 1px solid rgba(125,249,255,.14) !important;
+    background: rgba(7,11,20,.85) !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  .vmix-meta b { color: #7df9ff; }
+  .vmix-strip {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    flex: 1 1 auto !important;
+    min-height: 156px !important;
+  }
+  .vmix-body {
+    display: grid !important;
+    grid-template-columns: 28px 44px minmax(0, 1fr) !important;
+    gap: 10px !important;
+    align-items: center !important;
+    flex: 1 1 auto !important;
+    min-height: 112px !important;
+  }
+  .vmix-meter {
+    position: relative !important;
+    width: 18px !important;
+    height: 108px !important;
+    margin: 0 auto !important;
+    border-radius: 999px !important;
+    background: rgba(255,255,255,.08) !important;
+    overflow: hidden !important;
+    border: 1px solid rgba(125,249,255,.2) !important;
+  }
+  .vmix-meter > i {
+    position: absolute !important;
+    left: 0; right: 0; bottom: 0;
+    height: 0% !important;
+    background: linear-gradient(0deg, #10b981, #00e5ff, #ffae38, #ef4444) !important;
+    transition: height 120ms linear !important;
+  }
+  .vmix-fader-wrap {
+    position: relative !important;
+    width: 44px !important;
+    height: 108px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+  .vmix-fader {
+    width: 104px !important;
+    transform: rotate(-90deg) !important;
+    accent-color: #00e5ff !important;
+    cursor: pointer !important;
+  }
+  .vmix-readout {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 4px !important;
+    font: 10px/1.35 ui-monospace, monospace !important;
+    color: #cfe0f5 !important;
+  }
+  #strips, .dock { display: none !important; }
+</style>
+<style id="synaps-kill-dup-strips">
+  /* Alle Legacy-Strips / doppelte Master-Karten ausblenden */
+  #strips, .dock, .strip, #master-strip, #s0-strip,
+  [id^="strip-"], .mixer-legacy {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+  #mixer-stage-wrap #vmix-grid {
+    display: grid !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+  }
+</style>
+<style id="synaps-botanica-ui-css">
+  #vm-s0-params {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 5px 8px !important;
+    margin-top: 7px !important;
+    padding-top: 7px !important;
+    border-top: 1px solid rgba(125,249,255,.18) !important;
+    font: 9.5px/1.2 ui-monospace, monospace !important;
+    color: #cfe0f5 !important;
+    max-height: 170px !important;
+    overflow-y: auto !important;
+  }
+  .vm-p-row {
+    display: grid !important;
+    grid-template-columns: minmax(62px, 1fr) minmax(56px, 1.2fr) 44px !important;
+    gap: 5px !important;
+    align-items: center !important;
+    min-width: 0 !important;
+  }
+  .vm-p-row > span:first-child {
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    color: #9fb7d4 !important;
+  }
+  .vm-p-row input[type="range"] {
+    width: 100% !important;
+    margin: 0 !important;
+    height: 11px !important;
+    accent-color: #00e5ff !important;
+    cursor: pointer !important;
+  }
+  .vm-p-row > b {
+    text-align: right !important;
+    color: #7df9ff !important;
+    font-weight: 700 !important;
+    white-space: nowrap !important;
+  }
+</style>
+<style id="synaps-pretty-faders-css">
+  #vm-s0-params {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px 12px !important;
+    margin-top: 8px !important;
+    padding-top: 8px !important;
+    border-top: 1px solid rgba(125, 249, 255, 0.16) !important;
+    font: 10px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace !important;
+    color: #d8e8f8 !important;
+    max-height: 190px !important;
+    overflow-y: auto !important;
+    padding-right: 4px !important;
+  }
+  #vm-s0-params::-webkit-scrollbar { width: 5px; }
+  #vm-s0-params::-webkit-scrollbar-thumb {
+    background: rgba(125, 249, 255, 0.25);
+    border-radius: 999px;
+  }
+  .vm-p-row {
+    display: grid !important;
+    grid-template-columns: minmax(76px, 0.95fr) minmax(72px, 1.35fr) 52px !important;
+    gap: 7px !important;
+    align-items: center !important;
+    min-width: 0 !important;
+    padding: 2px 4px !important;
+    border-radius: 6px !important;
+    background: rgba(10, 20, 34, 0.45) !important;
+  }
+  .vm-p-row > span:first-child {
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    color: #9cb6d4 !important;
+  }
+  .vm-p-row > b {
+    text-align: right !important;
+    color: #7df9ff !important;
+    font-weight: 600 !important;
+    font-variant-numeric: tabular-nums !important;
+    white-space: nowrap !important;
+  }
+
+  /* Schicke Custom-Fader für Modul-Parameter & horizontale Range-Inputs */
+  #vm-s0-params input[type="range"],
+  .vmix-col input[type="range"] {
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    width: 100% !important;
+    height: 18px !important;
+    margin: 0 !important;
+    background: transparent !important;
+    cursor: pointer !important;
+  }
+  #vm-s0-params input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px !important;
+    border-radius: 999px !important;
+    background: linear-gradient(
+      90deg,
+      #00e5ff 0%,
+      #38bdf8 var(--pct, 50%),
+      rgba(148, 163, 184, 0.22) var(--pct, 50%),
+      rgba(148, 163, 184, 0.22) 100%
+    ) !important;
+    box-shadow: inset 0 0 0 1px rgba(125, 249, 255, 0.14) !important;
+  }
+  #vm-s0-params input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    width: 10px !important;
+    height: 16px !important;
+    margin-top: -6px !important;
+    border-radius: 3px !important;
+    background: linear-gradient(180deg, #e0fbff 0%, #00d8f6 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.65) !important;
+    box-shadow: 0 0 8px rgba(0, 229, 255, 0.55) !important;
+    transition: transform 0.08s ease, box-shadow 0.12s ease !important;
+  }
+  #vm-s0-params input[type="range"]:hover::-webkit-slider-thumb {
+    transform: scale(1.08) !important;
+    box-shadow: 0 0 12px rgba(0, 229, 255, 0.85) !important;
+  }
+  #vm-s0-params input[type="range"]::-moz-range-track {
+    height: 4px !important;
+    border-radius: 999px !important;
+    background: rgba(148, 163, 184, 0.22) !important;
+    box-shadow: inset 0 0 0 1px rgba(125, 249, 255, 0.14) !important;
+  }
+  #vm-s0-params input[type="range"]::-moz-range-progress {
+    height: 4px !important;
+    border-radius: 999px !important;
+    background: #00e5ff !important;
+  }
+  #vm-s0-params input[type="range"]::-moz-range-thumb {
+    width: 10px !important;
+    height: 16px !important;
+    border-radius: 3px !important;
+    background: linear-gradient(180deg, #e0fbff 0%, #00d8f6 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.65) !important;
+    box-shadow: 0 0 8px rgba(0, 229, 255, 0.55) !important;
+  }
+</style>
+<style id="synaps-grid-faders-footer-css">
+  /* 1) Parameter-Grid: 1 saubere Spalte (oder genügend Platz) ohne Überlappung */
+  #vm-s0-params {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 5px !important;
+    margin-top: 8px !important;
+    padding-top: 8px !important;
+    border-top: 1px solid rgba(125, 249, 255, 0.16) !important;
+    max-height: 220px !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    padding-right: 4px !important;
+  }
+  .vm-p-row {
+    display: grid !important;
+    grid-template-columns: 112px minmax(0, 1fr) 58px !important;
+    gap: 8px !important;
+    align-items: center !important;
+    padding: 3px 6px !important;
+    border-radius: 6px !important;
+    background: rgba(10, 20, 34, 0.55) !important;
+    font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  }
+  .vm-p-row > span:first-child {
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    color: #9cb6d4 !important;
+  }
+  .vm-p-row > b {
+    text-align: right !important;
+    color: #7df9ff !important;
+    font-weight: 600 !important;
+    font-variant-numeric: tabular-nums !important;
+    white-space: nowrap !important;
+  }
+
+  /* 2) Horizontale Fader im Parameter-Grid */
+  #vm-s0-params input[type="range"] {
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    width: 100% !important;
+    height: 16px !important;
+    margin: 0 !important;
+    background: transparent !important;
+    cursor: pointer !important;
+  }
+  #vm-s0-params input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px !important;
+    border-radius: 999px !important;
+    background: linear-gradient(
+      90deg,
+      #00e5ff 0%,
+      #38bdf8 var(--pct, 50%),
+      rgba(148, 163, 184, 0.22) var(--pct, 50%),
+      rgba(148, 163, 184, 0.22) 100%
+    ) !important;
+  }
+  #vm-s0-params input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none !important;
+    appearance: none !important;
+    width: 10px !important;
+    height: 15px !important;
+    margin-top: -5.5px !important;
+    border-radius: 3px !important;
+    background: linear-gradient(180deg, #e0fbff 0%, #00d8f6 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.7) !important;
+    box-shadow: 0 0 8px rgba(0, 229, 255, 0.6) !important;
+  }
+
+  /* 3) Vertikale Fader-Tracks (s0 & MASTER) wieder mit Cyan-Füllung */
+  #vmix-grid input[type="range"][orient="vertical"],
+  #vmix-grid .vmix-fader-wrap input[type="range"] {
+    accent-color: #00e5ff !important;
+  }
+
+  /* 4) Footer ganz unten: strikt 1 Zeile, links & rechts bündig */
+  footer, .footer, #footer, .statusbar, .status-bar, .bottom-bar,
+  [class*="footer"], [class*="status-bar"] {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 12px !important;
+    min-height: 26px !important;
+    height: 26px !important;
+    padding: 0 12px !important;
+    margin-top: 8px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  }
+  footer > *, .footer > *, #footer > *, .statusbar > *, .bottom-bar > * {
+    position: static !important;
+    top: auto !important;
+    bottom: auto !important;
+    left: auto !important;
+    right: auto !important;
+    transform: none !important;
+    margin: 0 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+</style>
+<style id="synaps-footer-vfaders-css">
+  /* Vertikale Fader im unteren Mixer-Grid wieder mit sichtbarem Track/Fill */
+  #vmix-grid input[type="range"] {
+    accent-color: #00e5ff !important;
+  }
+  .vmix-col input[type="range"][style*="writing-mode"],
+  .vmix-col .vslider,
+  #vmix-grid .fader-track {
+    accent-color: #00e5ff !important;
+  }
+
+  /* Footer strikt 1 Zeile (überschreibt auch fixed/absolute-Kinder) */
+  #synaps-single-footer {
+    position: fixed !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    height: 24px !important;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 12px !important;
+    padding: 0 12px !important;
+    background: rgba(5, 11, 20, 0.94) !important;
+    border-top: 1px solid rgba(125, 249, 255, 0.16) !important;
+    font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace !important;
+    color: #9cb6d4 !important;
+    z-index: 9999 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+  }
+  #synaps-single-footer > span {
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  #synaps-single-footer b {
+    color: #7df9ff !important;
+    font-weight: 600 !important;
+  }
+</style>
+<style id="synaps-vfader-fill-css">
+  .synaps-vf-wrap {
+    position: relative;
+    width: 14px;
+    height: 128px;
+    border-radius: 999px;
+    background: rgba(15, 29, 48, 0.9);
+    border: 1px solid rgba(125, 249, 255, 0.22);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    overflow: visible;
+    flex: 0 0 auto;
+  }
+  .synaps-vf-fill {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    bottom: 2px;
+    height: var(--vf-pct, 50%);
+    max-height: calc(100% - 4px);
+    border-radius: 999px;
+    background: linear-gradient(180deg, #5ef2ff 0%, #00b8e6 100%);
+    box-shadow: 0 0 10px rgba(0, 229, 255, 0.45);
+    pointer-events: none;
+  }
+  .synaps-vf-thumb {
+    position: absolute;
+    left: 50%;
+    bottom: calc(2px + (100% - 4px) * var(--vf-pct-num, 0.5));
+    transform: translate(-50%, 50%);
+    width: 20px;
+    height: 10px;
+    border-radius: 999px;
+    background: #eefdff;
+    border: 1px solid rgba(0, 229, 255, 0.85);
+    box-shadow: 0 0 10px rgba(0, 229, 255, 0.75);
+    pointer-events: none;
+  }
+</style>
+<style id="synaps-vfader-drag-css">
+  .synaps-vf-wrap {
+    touch-action: none !important;
+    cursor: ns-resize !important;
+    user-select: none !important;
+  }
+  .synaps-vf-wrap:hover {
+    border-color: rgba(125, 249, 255, 0.55) !important;
+    box-shadow: 0 0 12px rgba(0, 229, 255, 0.25) !important;
+  }
+</style>
 </head>
 <body>
   <canvas id="bio-gl"></canvas>
@@ -124,8 +803,6 @@
         <select id="mode">
           <option value="autonomous">autonomous</option>
           <option value="semi_autonomous">semi_autonomous</option>
-          <option value="co-pilot">co-pilot</option>
-          <option value="autopilot">autopilot</option>
           <option value="manual_override">manual_override</option>
         </select>
         <button id="btn-run-mode" type="button" onclick="toggleRunMode()">LIVE · BATCH PAUSED</button>
@@ -135,6 +812,169 @@
         <button id="btn-dim">DUNKEL</button>
       </div>
     </header>
+<div id="hdr-view-pills" style="display:flex;gap:6px;align-items:center;padding:6px 12px 0;background:rgba(6,10,20,0.88);">
+  <button type="button" class="hdr-pill" data-target="drawer-swap" onclick="toggleHdrDrawer('drawer-swap', this)">SWAP</button>
+  <button type="button" class="hdr-pill" data-target="drawer-tensor" onclick="toggleHdrDrawer('drawer-tensor', this)">EDGE</button>
+  <button type="button" class="hdr-pill" data-target="drawer-bridge" onclick="toggleHdrDrawer('drawer-bridge', this)">SHM</button>
+</div>
+<style>
+  .hdr-pill {
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(125,249,255,0.35);
+    background: rgba(12,18,32,0.9);
+    color: var(--fg);
+    font: 700 10px/1.1 monospace;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+  }
+  .hdr-pill.active, .hdr-pill:hover {
+    border-color: var(--cyan);
+    background: rgba(0,229,255,0.16);
+    color: #fff;
+  }
+</style>
+<script>
+  window.toggleHdrDrawer = function(id, btn) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const willOpen = !el.classList.contains("open");
+    el.classList.toggle("open", willOpen);
+    if (btn) btn.classList.toggle("active", willOpen);
+    if (id === "drawer-tensor" && typeof window.openRaw === "function" && false) {}
+    const legacy = id === "drawer-swap" ? document.getElementById("btn-overlay-swap")
+      : id === "drawer-tensor" ? document.getElementById("btn-overlay-edge")
+      : document.getElementById("btn-overlay-shm");
+    /* legacy overlay auto-open disabled */
+  };
+</script>
+<!-- synaps-header-drawers -->
+<style>
+  #hdr-drawers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 6px 12px; background: rgba(6,10,20,0.88); border-bottom: 1px solid var(--line); }
+  .hdr-drawer { border: 1px solid var(--line); border-radius: 10px; background: rgba(12,18,32,0.82); overflow: hidden; }
+  .hdr-drawer-btn { width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: transparent; color: var(--fg); border: 0; font: 700 11px/1.2 monospace; cursor: pointer; }
+  .hdr-drawer-body { display: none; padding: 8px 10px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 11px; }
+  .hdr-drawer.open .hdr-drawer-body { display: block; }
+  #tensor-spark { width: 100%; height: 54px; display: block; background: rgba(0,0,0,0.35); border-radius: 6px; }
+</style>
+<section id="hdr-drawers" aria-label="Fixed Header Rack">
+  <div class="hdr-drawer open" id="drawer-swap">
+    <button type="button" class="hdr-drawer-btn" onclick="this.parentElement.classList.toggle('open')"><span><i class="rack-led ok" id="led-swap"></i>SWAP &amp; POLICY</span><span class="mono" id="hdr-swap-meta">s0</span></button>
+    <div class="hdr-drawer-body">
+      <div class="rack-grid">
+        <button type="button" onclick="postSlot({slot_id:'s0',brain_lock:true})">LOCK s0</button>
+        <button type="button" onclick="postSlot({slot_id:'s0',brain_lock:false})">UNLOCK s0</button>
+        <button type="button" onclick="ctrl({type:'brain_control',mode:'manual_override'})">MANUAL</button>
+        <button type="button" onclick="ctrl({type:'brain_control',mode:'semi_autonomous'})">SEMI</button>
+      </div>
+      <div class="rack-grid">
+        <select id="rack-policy-sel" onchange="const el=document.getElementById('sw-policy-select');if(el){el.value=this.value;el.dispatchEvent(new Event('change',{bubbles:true}));}">
+          <option value="fallback_guard">fallback_guard</option><option value="energy_arc">energy_arc</option><option value="stereo_corr">stereo_corr</option><option value="pool_cycle">pool_cycle</option>
+        </select>
+        <button type="button" onclick="const v=document.getElementById('hdr-bundle-input')?.value?.trim();if(v)postSlot({slot_id:'s0',bundle:v,brain_lock:true});">SWAP s0</button>
+      </div>
+      <input id="hdr-bundle-input" class="rack-input" type="text" placeholder="bundle.synapsdsp" />
+    </div>
+  </div>
+
+  <div class="hdr-drawer open" id="drawer-tensor">
+    <button type="button" class="hdr-drawer-btn" onclick="this.parentElement.classList.toggle('open')"><span><i class="rack-led" id="led-tensor"></i>TENSOR &amp; RX</span><span class="mono" id="hdr-tensor-meta">seq:--</span></button>
+    <div class="hdr-drawer-body">
+      <canvas id="tensor-spark" width="320" height="34"></canvas>
+      <div class="mono" id="hdr-tensor-kv" style="margin-top:3px;">warte...</div>
+    </div>
+  </div>
+
+  <div class="hdr-drawer open" id="drawer-edge">
+    <button type="button" class="hdr-drawer-btn" onclick="this.parentElement.classList.toggle('open')"><span><i class="rack-led warn" id="led-edge"></i>EDGE &amp; SENDS</span><span class="mono" id="hdr-edge-meta">s0</span></button>
+    <div class="hdr-drawer-body" id="rack-edge-mount">
+      <div class="mono" id="hdr-edge-kv">MASTER · SHM · mode:--</div>
+    </div>
+  </div>
+
+  <div class="hdr-drawer open" id="drawer-bridge">
+    <button type="button" class="hdr-drawer-btn" onclick="this.parentElement.classList.toggle('open')"><span><i class="rack-led ok" id="led-bridge"></i>BRIDGE &amp; SHM</span><span class="mono" id="hdr-bridge-meta">18765·8097</span></button>
+    <div class="hdr-drawer-body" id="rack-shm-mount">
+      <div class="mono" id="hdr-bridge-kv">UDP 127.0.0.1:18765 · SHM 8097</div>
+    </div>
+  </div>
+
+  <div class="hdr-drawer open" id="drawer-master">
+    <button type="button" class="hdr-drawer-btn" onclick="this.parentElement.classList.toggle('open')"><span><i class="rack-led ok" id="led-master"></i>MASTER &amp; FX</span><span class="mono" id="hdr-master-meta">sat:--</span></button>
+    <div class="hdr-drawer-body">
+      <div class="rack-grid">
+        <button type="button" onclick="postSlot({slot_id:'s0',mute:true})">MUTE s0</button>
+        <button type="button" onclick="postSlot({slot_id:'s0',mute:false,gain:0.5})">UNMUTE</button>
+      </div>
+      <div class="mono" id="hdr-master-kv">gain:0.50 · sat:--</div>
+    </div>
+  </div>
+
+  <div class="hdr-drawer open" id="drawer-brain">
+    <button type="button" class="hdr-drawer-btn" onclick="this.parentElement.classList.toggle('open')"><span><i class="rack-led" id="led-brain"></i>BRAIN / WORKER</span><span class="mono" id="hdr-brain-meta">SYNC</span></button>
+    <div class="hdr-drawer-body">
+      <div class="mono" id="hdr-brain-kv">ts:-- · lock:--</div>
+      <div id="rack-swap-mount"></div>
+    </div>
+  </div>
+</section>
+<script>
+(() => {
+  const hist = [];
+  let lastSeq = null;
+  async function tickDrawer() {
+    try {
+      const [stR, slR] = await Promise.all([
+        fetch("/api/neuro/state", {cache:"no-store"}),
+        fetch("/api/neuro/slots", {cache:"no-store"}),
+      ]);
+      const st = stR.ok ? await stR.json() : {};
+      const sl = slR.ok ? await slR.json() : {};
+      const lat = st.latest || {};
+      const s0 = (Array.isArray(lat.slots) && lat.slots[0]) || {};
+      const seq = Number(lat.seq || 0);
+      const delta = lastSeq === null ? 0 : Math.max(0, seq - lastSeq);
+      lastSeq = seq;
+      const rms = Number(s0.rms || 0);
+      const peak = Number(s0.peak || 0);
+      hist.push({rms, peak, delta});
+      if (hist.length > 60) hist.shift();
+
+      const ov0 = (sl.slots && sl.slots.s0) || {};
+      const swapMeta = document.getElementById("hdr-swap-meta");
+      if (swapMeta) swapMeta.textContent = `${(ov0.bundle||s0.bundle||"").replace(".synapsdsp","")} · lock=${Boolean(ov0.brain_lock)}`;
+
+      const tMeta = document.getElementById("hdr-tensor-meta");
+      if (tMeta) tMeta.textContent = `seq:${seq} (+${delta})`;
+
+      const kv = document.getElementById("hdr-tensor-kv");
+      if (kv) kv.textContent = `mode=${st.mode||"--"} · rms=${rms.toFixed(3)} · peak=${peak.toFixed(3)} · bridge=${st.connected?"OK":"OFF"}`;
+
+      const c = document.getElementById("tensor-spark");
+      if (c) {
+        const ctx = c.getContext("2d");
+        ctx.clearRect(0,0,c.width,c.height);
+        ctx.strokeStyle = "#00e5ff"; ctx.lineWidth = 1.5; ctx.beginPath();
+        hist.forEach((p, i) => {
+          const x = (i / Math.max(1, hist.length - 1)) * c.width;
+          const y = c.height - Math.min(1, p.rms * 3.5) * (c.height - 8) - 4;
+          if (i === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+        });
+        ctx.stroke();
+        ctx.strokeStyle = "#ff9d2e"; ctx.beginPath();
+        hist.forEach((p, i) => {
+          const x = (i / Math.max(1, hist.length - 1)) * c.width;
+          const y = c.height - Math.min(1, p.peak * 2.5) * (c.height - 8) - 4;
+          if (i === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+        });
+        ctx.stroke();
+      }
+    } catch (_) {}
+  }
+  setInterval(tickDrawer, 800);
+  tickDrawer();
+})();
+</script>
     <main class="stage">
       <canvas id="myzel"></canvas>
       <section class="dock">
@@ -156,12 +996,6 @@
     </footer>
   </div>
   <audio id="srv-audio" preload="none"></audio>
-  <div id="overlay" class="overlay" onclick="if(event.target===this)closeOverlay()">
-    <div class="sheet">
-      <div class="sheet-hdr"><span id="ov-title">OVERLAY</span><button onclick="closeOverlay()">SCHLIESSEN</button></div>
-      <div id="ov-body"></div>
-    </div>
-  </div>
   <script>
     const STATE_URLS = ["/api/neuro/state"];
     const CTRL_URLS  = ["/api/neuro/control"];
@@ -218,30 +1052,25 @@
     async function ctrl(payload) { await firstJson(CTRL_URLS, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) }); }
     async function postSlot(payload) { const r=await fetch("/api/neuro/slots",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)}); if(r.ok){ const d=await r.json(); if(d.slots && typeof d.slots==="object") slotOverrides={...slotOverrides,...d.slots}; if(d.master_fx) masterFx={...masterFx,...d.master_fx}; } }
 
-    function openOverlay(title, html) { document.getElementById("ov-title").textContent=title; document.getElementById("ov-body").innerHTML=html; document.getElementById("overlay").classList.add("open"); }
+    function openOverlay(title, html){ const t=document.getElementById("ov-title"), b=document.getElementById("ov-body"), o=document.getElementById("overlay"); if(t)t.textContent=title; if(b)b.innerHTML=html; if(o)o.classList.add("open"); const d=document.getElementById("drawer-swap"); if(d)d.classList.add("open"); document.getElementById("ov-title").textContent=title; document.getElementById("ov-body").innerHTML=html; document.getElementById("overlay").classList.add("open"); }
     window.closeOverlay = () => document.getElementById("overlay").classList.remove("open");
 
     function effectiveSlots() {
       const base = latest?.latest?.slots || DEFAULTS;
-      return base.map((s,i) => {
+      const s0Only = (Array.isArray(base) && base.length ? base.slice(0, 1) : DEFAULTS.slice(0, 1));
+      const pinned = window.__synapsPinnedS0 || null;
+      return s0Only.map((s, i) => {
         const sid = s.slot_id || `s${i}`, ov = slotOverrides[sid] || {};
+        const bundle = (sid === "s0" && pinned) ? pinned : (ov.bundle || s.bundle);
         return {
-          ...s, slot_id: sid,
-          bundle: ov.bundle || s.bundle,
+          ...s, ...ov, slot_id: sid, bundle,
           gain: Number(ov.gain ?? s.gain ?? 0.8),
           mute: ov.mute !== null && ov.mute !== undefined ? ov.mute : Boolean(s.mute),
           send_sat: Number(ov.send_sat ?? s.send_sat ?? 0.15),
-          send_space: Number(ov.send_space ?? s.send_space ?? 0.25),
-          fx_chain: ov.fx_chain || ["chain_saturator.synapsdsp"]
+          send_space: Number(ov.send_space ?? s.send_space ?? 0.2)
         };
       });
     }
-
-    
-// SYNAPS_S0_MODE_UI
-let runMode = "live";
-let batchPaused = true;
-
 function syncRunModeUi(mode, paused) {
   runMode = mode === "batch_audit" ? "batch_audit" : "live";
   batchPaused = Boolean(paused);
@@ -287,7 +1116,7 @@ window.toggleRunMode = async function toggleRunMode() {
 function ensureStripsOnce(slots) {
   slots = (Array.isArray(slots) ? slots : []).filter(s => (s.slot_id || s.id || s.slot) === "s0").slice(0, 1);
       const host = document.getElementById("strips");
-      if (host.childElementCount === 4) return;
+      if (host.childElementCount === 1) return;
       host.innerHTML = slots.map(s => `
         <div class="strip" id="strip-${s.slot_id}">
           <div class="strip-top" onclick="openSlotOverlay('${s.slot_id}')">
@@ -404,7 +1233,7 @@ function ensureStripsOnce(slots) {
         const strip = document.getElementById(`strip-${s.slot_id}`);
         if (strip) strip.style.boxShadow = s.mute ? "none" : `0 0 ${Math.round(r*42)}px rgba(0,229,255,0.32)`;
         const lEl = document.getElementById(`lbl-${s.slot_id}`);
-        if (lEl) lEl.textContent = `${s.slot_id} · ${(s.bundle||"").replace(".synapsdsp","")} (${s.gain.toFixed(2)})`;
+        if (lEl) { const ovB = (typeof slotOverrides === "object" && slotOverrides?.[s.slot_id]?.bundle) || ""; const pinB = (s.slot_id === "s0" && window.__synapsPinnedS0) ? window.__synapsPinnedS0 : ""; const bName = String(pinB || ovB || s.bundle || "").replace(/\.synapsdsp$/i, ""); lEl.textContent = `${s.slot_id} · ${bName} (${Number(s.gain ?? 0.5).toFixed(2)})`; }
         const rEl = document.getElementById(`rms-${s.slot_id}`);
         if (rEl) { rEl.textContent = s.mute ? "MUTE" : r.toFixed(2); rEl.style.color = s.mute ? "var(--crimson)" : "var(--emerald)"; }
         const bEl = document.getElementById(`bar-${s.slot_id}`);
@@ -763,35 +1592,6 @@ function ensureStripsOnce(slots) {
   <button id="dock-btn-edge" class="dock-btn" type="button" title="Routing & Kanten (EDGE)">EDGE</button>
   <button id="dock-btn-shm"  class="dock-btn" type="button" title="SHM & Buffer (SHM)">SHM</button>
 </nav>
-
-<aside id="synaps-swap-drawer" aria-label="SynapsNEURO Modulwechsel Overlay">
-  <div class="sw-hdr" id="sw-drag-handle" style="cursor:grab;user-select:none;">
-    <span class="sw-title">BRAIN × MODULE SWAP</span>
-    <select id="sw-policy-select" style="background:#0c121d;color:#7df9ff;border:1px solid rgba(125,249,255,0.35);border-radius:4px;font:10px monospace;padding:2px 4px;"><option value="fallback_guard">fallback_guard</option><option value="energy_arc">energy_arc</option><option value="stereo_corr">stereo_corr</option><option value="pool_cycle">pool_cycle</option></select><div class="sw-modes" id="sw-mode-group">
-      <button class="sw-mode-btn" data-mode="local">local</button>
-      <button class="sw-mode-btn" data-mode="hybrid">hybrid</button>
-      <button class="sw-mode-btn" data-mode="brain">brain</button>
-    </div>
-  </div>
-
-  <div id="sw-telemetry-box" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:6px 8px;border-radius:6px;background:rgba(12,18,28,0.92);border:1px solid rgba(125,249,255,0.2);font-size:10px;color:#cfe0f5;">
-  <div id="sw-t-audio">SEQ: -- | RMS: -- | PEAK: --</div>
-  <div id="sw-t-stereo">CREST: -- | CORR: -- | CLIP: --</div>
-  <div id="sw-t-buf">BUF: -- | LOCKS: --</div>
-  <div id="sw-t-bridge" style="grid-column:1/-1;color:#7df9ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">BRIDGE: bias -- | trim -- | edges --</div>
-</div>
-  <div id="sw-reason-box" style="padding:6px 8px;border-radius:6px;background:rgba(255,174,56,0.08);border:1px solid rgba(255,174,56,0.28);color:#ffd58a;font-size:10px;"><strong>BRAIN LOGIK:</strong> <span id="sw-reason-text">lädt...</span></div><div class="sw-slots" id="sw-slots"></div>
-
-  <div class="sw-picker">
-    <div class="sw-picker-row">
-      <span id="sw-target-label" style="color:#ffae38;font-weight:700;">TARGET: s0</span>
-      <input id="sw-search" class="sw-search" type="search" placeholder="Filter .synapsdsp (z.B. caustic, lorenz, sub)...">
-    </div>
-    <div class="sw-list" id="sw-catalog"></div>
-  </div>
-
-  <div class="sw-log" id="sw-log"><div>Bereit — wähle einen Slot für Hot-Swap oder Brain-Lock.</div></div>
-</aside>
 
 <script>
 (function(){
@@ -1343,8 +2143,9 @@ function ensureStripsOnce(slots) {
     });
 
     const kvLines = [];
-    slots.forEach((s, i) => {
-      const y = ((i + 0.5) / Math.max(1, slots.length)) * h;
+    const activeEdgeSlots = document.body.classList.contains("hide-s1-s3") ? slots.slice(0, 1) : slots;
+    activeEdgeSlots.forEach((s, i) => {
+      const y = ((i + 0.5) / Math.max(1, activeEdgeSlots.length)) * h;
       const sat = Number(s.send_sat ?? 0.15);
       const spc = Number(s.send_space ?? 0.20);
       const muted = Boolean(s.mute);
@@ -1450,19 +2251,13 @@ function ensureStripsOnce(slots) {
   }
 
   function syncSlotLabels(state) {
-    const slots = (state.latest && Array.isArray(state.latest.slots)) ? state.latest.slots : [];
-    slots.forEach((s) => {
-      const id = s.slot_id;
-      const bundle = (s.bundle || "").replace(/\.synapsdsp$/, "");
-      if (!id || !bundle) return;
-      document.querySelectorAll("*").forEach((el) => {
-        if (el.children.length === 0 && el.textContent && el.textContent.trim().startsWith(id + " · ")) {
-          const m = el.textContent.match(/\(([^)]+)\)/);
-          const suffix = m ? ` (${m[1]})` : "";
-          el.textContent = `${id} · ${bundle}${suffix}`;
-        }
-      });
-    });
+    const pinned = (window.__synapsPinnedS0 || localStorage.getItem("synaps_neuro_pinned_s0") || "botanica.synapsdsp")
+      .replace(/\.synapsdsp$/i, "");
+    const lbl = document.getElementById("lbl-s0") || document.querySelector("#strips .strip .strip-top span:first-child");
+    if (!lbl) return;
+    const cur = (lbl.textContent || "").trim();
+    const next = cur.includes("·") ? cur.replace(/^(s0\s*·\s*)[^(\s]+/, `$1${pinned}`) : `s0 · ${pinned}`;
+    if (cur !== next) lbl.textContent = next;
   }
 
   async function tick() {
@@ -1960,6 +2755,1461 @@ function ensureStripsOnce(slots) {
         });
       }
     })();
+</script>
+
+    <script id="synaps-s0-pin-clean">
+(() => {
+  const KEY = "synaps_neuro_pinned_s0";
+  const saved = localStorage.getItem(KEY);
+  if (saved) window.__synapsPinnedS0 = saved;
+
+  function applyStripLabel() {
+    const b = window.__synapsPinnedS0;
+    if (!b) return;
+    const shortName = b.replace(/\.synapsdsp$/i, "");
+    const lbl = document.querySelector("section.dock .strip-top span:first-child");
+    if (!lbl) return;
+    const cur = (lbl.textContent || "").trim();
+    const m = cur.match(/^(s0\s*·\s*)([^(\s]+)(\s*\([^)]+\))?$/i);
+    if (!m) return;
+    const next = `${m[1]}${shortName}${m[3] || ""}`;
+    if (cur !== next) lbl.textContent = next;
+  }
+
+  document.addEventListener("click", (ev) => {
+    const item = ev.target.closest(".sw-item, [data-bundle]");
+    if (!item) return;
+    const raw = (item.dataset.bundle || item.textContent || "").trim().split(/\s+/)[0];
+    if (raw && /^[a-z0-9_-]+(\.synapsdsp)?$/i.test(raw)) {
+      const norm = raw.endsWith(".synapsdsp") ? raw : `${raw}.synapsdsp`;
+      window.__synapsPinnedS0 = norm;
+      try { localStorage.setItem(KEY, norm); } catch (_) {}
+      applyStripLabel();
+    }
+  }, true);
+
+  setInterval(applyStripLabel, 1200);
+  window.addEventListener("DOMContentLoaded", applyStripLabel);
+  applyStripLabel();
+})();
+</script>
+<script id="synaps-dock-swap-mount">
+(() => {
+  const mount = () => {
+    const host = document.querySelector("#drawer-swap .hdr-drawer-body");
+    const drawer = document.getElementById("synaps-swap-drawer");
+    if (!host || !drawer) return;
+    if (!host.contains(drawer)) host.appendChild(drawer);
+    drawer.style.display = "block";
+    const wrap = drawer.parentElement;
+    if (wrap && wrap !== host && getComputedStyle(wrap).position === "fixed") {
+      wrap.style.display = "none";
+    }
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mount, { once: true });
+  } else {
+    mount();
+  }
+  setTimeout(mount, 400);
+})();
+</script>
+<script id="synaps-dock-three-overlays">
+(() => {
+  const lockAll = () => {
+    const map = [
+      ["rack-swap-mount", "synaps-swap-drawer"],
+      ["rack-edge-mount", "overlay-edge"],
+      ["rack-shm-mount", "overlay-shm"],
+    ];
+    for (const [hostId, elId] of map) {
+      const host = document.getElementById(hostId);
+      const el = document.getElementById(elId);
+      if (host && el && !host.contains(el)) host.appendChild(el);
+      if (el) {
+        el.onmousedown = null;
+        el.onpointerdown = null;
+      }
+    }
+    const handle = document.getElementById("sw-drag-handle");
+    if (handle) { handle.onmousedown = null; handle.onpointerdown = null; }
+    document.querySelectorAll("#synaps-overlay-dock, #hdr-view-pills").forEach(n => n.remove());
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", lockAll, { once: true });
+  } else {
+    lockAll();
+  }
+  setTimeout(lockAll, 250);
+  setTimeout(lockAll, 1000);
+})();
+</script>
+<script id="synaps-full-rack-js">
+(() => {
+  const hist = [];
+  let lastSeq = null;
+  const dock = () => {
+    const pairs = [["rack-edge-mount","overlay-edge"],["rack-shm-mount","overlay-shm"]];
+    for (const [h,e] of pairs) {
+      const host = document.getElementById(h), el = document.getElementById(e);
+      if (host && el && !host.contains(el)) host.appendChild(el);
+    }
+    document.querySelectorAll("#synaps-overlay-dock,#hdr-view-pills").forEach(n => n.remove());
+  };
+  async function pollRack() {
+    try {
+      const [tR, sR] = await Promise.all([
+        fetch("/api/neuro/tensor",{cache:"no-store"}),
+        fetch("/api/neuro/slots",{cache:"no-store"}),
+      ]);
+      const t = tR.ok ? await tR.json() : {};
+      const s = sR.ok ? await sR.json() : {};
+      const ov = (s.slots && s.slots.s0) || {};
+      const seq = Number(t.seq || 0);
+      const delta = lastSeq === null ? 0 : Math.max(0, seq - lastSeq);
+      lastSeq = seq;
+      const rms = Number(t.rms || 0), peak = Number(t.peak || 0);
+      hist.push({rms, peak}); if (hist.length > 50) hist.shift();
+      const b = String(ov.bundle || t.bundle || "").replace(".synapsdsp","");
+      const setT = (id,v) => { const el=document.getElementById(id); if(el) el.textContent=v; };
+      setT("hdr-swap-meta", `${b||"s0"} · lock=${Boolean(ov.brain_lock)}`);
+      setT("hdr-tensor-meta", `seq:${seq} (+${delta})`);
+      setT("hdr-tensor-kv", `mode=${t.mode||"--"} rms=${rms.toFixed(3)} pk=${peak.toFixed(3)}`);
+      setT("hdr-edge-meta", b || "s0");
+      setT("hdr-edge-kv", `gain=${Number(ov.gain??0.5).toFixed(2)} · rx=${t.bridge_connected?"OK":"OFF"}`);
+      setT("hdr-master-meta", `sat=${Number(s.master_fx?.sat_drive??0).toFixed(2)}`);
+      setT("hdr-master-kv", `mute=${Boolean(ov.mute)} · fx=${(ov.fx_chain||[]).length}`);
+      setT("hdr-brain-meta", t.bridge_connected ? "LIVE" : "OFF");
+      setT("hdr-brain-kv", `ts=${t.last_brain_ts?Math.round(t.last_brain_ts):"--"} · delta=${delta}`);
+      const c = document.getElementById("tensor-spark");
+      if (c) {
+        const ctx = c.getContext("2d"); ctx.clearRect(0,0,c.width,c.height);
+        ctx.strokeStyle="#00e5ff"; ctx.lineWidth=1.5; ctx.beginPath();
+        hist.forEach((p,i)=>{const x=(i/Math.max(1,hist.length-1))*c.width;const y=c.height-Math.min(1,p.rms*3.5)*(c.height-6)-3;i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+        ctx.stroke();
+      }
+    } catch(_) {}
+  }
+  dock(); setTimeout(dock, 400);
+  setInterval(pollRack, 900); pollRack();
+})();
+</script>
+<script id="synaps-lift-swap-js">
+(() => {
+  let catItems = [];
+  let curLock = false;
+  let curMute = false;
+  let curGain = 0.5;
+
+  document.getElementById("synaps-swap-drawer")?.remove();
+
+  window.setRackMode = async (m, btn) => {
+    document.querySelectorAll(".rack-mode-btn").forEach(b => b.classList.toggle("active", b === btn));
+    try {
+      await fetch("/api/neuro/brain_policy", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({mode: m})
+      });
+    } catch (_) {}
+  };
+
+  window.toggleRackLock = async () => {
+    if (typeof postSlot === "function") await postSlot({slot_id:"s0", brain_lock: !curLock});
+  };
+
+  window.toggleRackMute = async () => {
+    if (typeof postSlot === "function") await postSlot({slot_id:"s0", mute: !curMute, gain: curMute ? (curGain || 0.5) : curGain});
+  };
+
+  window.renderRackCatalog = () => {
+    const box = document.getElementById("rack-cat-list");
+    if (!box) return;
+    const q = (document.getElementById("rack-cat-search")?.value || "").trim().toLowerCase();
+    const list = catItems.filter(x => !q || x.toLowerCase().includes(q)).slice(0, 16);
+    box.innerHTML = list.map(name => {
+      const bundle = name.endsWith(".synapsdsp") ? name : `${name}.synapsdsp`;
+      return `<button type="button" class="rack-cat-btn" title="${bundle}" onclick="if(typeof postSlot==='function')postSlot({slot_id:'s0',bundle:'${bundle}',brain_lock:true})">${name.replace('.synapsdsp','')}</button>`;
+    }).join("");
+  };
+
+  async function loadCatalogOnce() {
+    for (const url of ["/api/neuro/catalog/all", "/api/neuro/catalog"]) {
+      try {
+        const r = await fetch(url, {cache:"no-store"});
+        if (!r.ok) continue;
+        const d = await r.json();
+        const raw = Array.isArray(d) ? d : (d.all || d.engines || d.items || []);
+        catItems = raw.map(x => typeof x === "string" ? x : (x.bundle || x.name || x.id || "")).filter(Boolean);
+        if (catItems.length) { renderRackCatalog(); return; }
+      } catch (_) {}
+    }
+  }
+
+  async function syncRackState() {
+    try {
+      const r = await fetch("/api/neuro/slots", {cache:"no-store"});
+      if (!r.ok) return;
+      const d = await r.json();
+      const s0 = (d.slots && d.slots.s0) || {};
+      curLock = Boolean(s0.brain_lock);
+      curMute = Boolean(s0.mute);
+      curGain = Number(s0.gain ?? 0.5);
+      const lb = document.getElementById("rack-lock-btn");
+      const mb = document.getElementById("rack-mute-btn");
+      if (lb) lb.textContent = curLock ? "LOCKED s0" : "LOCK s0";
+      if (mb) mb.textContent = curMute ? "UNMUTE s0" : "MUTE s0";
+    } catch (_) {}
+  }
+
+  loadCatalogOnce();
+  setInterval(syncRackState, 1200);
+  syncRackState();
+})();
+</script>
+<style id="synaps-force-fullw">
+  html, body {
+    display: block !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    min-width: 100vw !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow-x: hidden !important;
+    box-sizing: border-box !important;
+  }
+  .hud, header.bar, #hdr-drawers, .stage, #myzel, #strips, .dock, #s0-mixer-rack {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+  }
+  .hud {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    padding: 10px 14px !important;
+  }
+  #hdr-drawers {
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+  @media (max-width: 1200px) {
+    #hdr-drawers { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+  }
+  #strips, .dock {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    gap: 10px !important;
+  }
+  #s0-stack-wrap {
+    max-width: none !important;
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  #myzel {
+    height: 44vh !important;
+    min-height: 280px !important;
+  }
+</style>
+<style id="synaps-fill-2d">
+  html, body {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+  .hud {
+    width: 100% !important;
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    max-height: 100dvh !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    padding: 6px 10px 8px 10px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+  }
+  header.bar, #hdr-drawers, #strips, .dock {
+    flex: 0 0 auto !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+  }
+  .stage {
+    flex: 1 1 auto !important;
+    min-height: 160px !important;
+    height: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+  #myzel {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 160px !important;
+    max-height: none !important;
+    display: block !important;
+  }
+  #strips, .dock {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) !important;
+    gap: 8px !important;
+    align-items: stretch !important;
+  }
+</style>
+<style id="synaps-final-viewport">
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: 100vh !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+  }
+  .hud {
+    position: fixed !important;
+    inset: 0 0 34px 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    padding: 6px 10px !important;
+    margin: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    box-sizing: border-box !important;
+  }
+  header.bar, #hdr-drawers, #strips, .dock {
+    flex: 0 0 auto !important;
+    margin: 0 !important;
+  }
+  .stage {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    display: flex !important;
+  }
+  #myzel {
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-height: 0 !important;
+  }
+  #strips, .dock {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) !important;
+    gap: 8px !important;
+    align-items: end !important;
+  }
+  .strip {
+    min-height: 0 !important;
+    padding: 8px 10px !important;
+  }
+</style>
+<script id="synaps-vmix-js">
+(() => {
+  let state = {
+    bundle: "bioluminiszens.synapsdsp",
+    preset: "init",
+    brain_lock: false,
+    mute: false,
+    gain: 0.5,
+    master_gain: 0.5,
+    master_mute: false,
+    sat_drive: 0.16,
+    rms: 0,
+    peak: 0,
+    mode: "--"
+  };
+  let holdUntil = 0;
+  let lastAppliedSig = "";
+
+  function ensureMixer() {
+    const host = document.getElementById("strips") || document.querySelector(".dock");
+    if (!host || !host.parentElement) return null;
+    let wrap = document.getElementById("mixer-stage-wrap");
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.id = "mixer-stage-wrap";
+      host.parentElement.insertBefore(wrap, host);
+    }
+    let grid = document.getElementById("vmix-grid");
+    if (!grid) {
+      grid = document.createElement("div");
+      grid.id = "vmix-grid";
+      grid.innerHTML = `
+        <div class="vmix-col">
+          <div class="vmix-opts">
+            <div class="vmix-hdr"><span>s0 · MODULE OPTIONS</span><span id="vm-s0-lock-tag">FREE</span></div>
+            <div class="vmix-controls">
+              <button type="button" id="vm-s0-mute" onclick="window.vmToggleMute()">MUTE</button>
+              <select id="vm-s0-bundle" onchange="window.vmSetBundle(this.value)"></select>
+              <select id="vm-s0-preset" onchange="window.vmSetPreset(this.value)">
+                <option value="init">preset: init</option>
+                <option value="deep_sub">preset: deep_sub</option>
+                <option value="dub_space">preset: dub_space</option>
+                <option value="acid_drive">preset: acid_drive</option>
+              </select>
+              <button type="button" id="vm-s0-lock" onclick="window.vmToggleLock()">LOCK</button>
+            </div>
+            <div class="vmix-meta">
+              <div>mod <b id="vm-m-mod">--</b></div>
+              <div>mode <b id="vm-m-mode">--</b></div>
+              <div>peak <b id="vm-m-peak">0.000</b></div>
+            </div>
+          </div>
+          <div class="vmix-strip">
+            <div class="vmix-hdr"><span id="vm-s0-title">s0 · --</span><span id="vm-s0-gain-lbl">0.50</span></div>
+            <div class="vmix-body">
+              <div class="vmix-meter"><i id="vm-s0-meter"></i></div>
+              <div class="vmix-fader-wrap">
+                <input class="vmix-fader" id="vm-s0-fader" type="range" min="0" max="1.2" step="0.01" value="0.5" oninput="window.vmSetGain(this.value)">
+              </div>
+              <div class="vmix-readout">
+                <div>renderer: <b id="vm-s0-sync">synced</b></div>
+                <div>status: <b id="vm-s0-status">LIVE</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="vmix-col">
+          <div class="vmix-opts">
+            <div class="vmix-hdr"><span>MASTER · BUS OPTIONS</span><span id="vm-m-sat-tag">sat 0.16</span></div>
+            <div class="vmix-controls master-mode">
+              <button type="button" id="vm-m-mute" onclick="window.vmToggleMasterMute()">MUTE</button>
+              <button type="button" onclick="window.vmSyncNow(true)">SYNC</button>
+              <button type="button" id="vm-m-sat-btn" onclick="window.vmCycleSat()">SAT +</button>
+            </div>
+            <div class="vmix-meta">
+              <div>bus <b>STEREO</b></div>
+              <div>rms <b id="vm-m-rms">0.000</b></div>
+              <div>sat <b id="vm-m-sat">0.16</b></div>
+            </div>
+          </div>
+          <div class="vmix-strip">
+            <div class="vmix-hdr"><span>MASTER STEREO</span><span id="vm-m-gain-lbl">0.50</span></div>
+            <div class="vmix-body">
+              <div class="vmix-meter"><i id="vm-m-meter"></i></div>
+              <div class="vmix-fader-wrap">
+                <input class="vmix-fader" id="vm-m-fader" type="range" min="0" max="1.2" step="0.01" value="0.5" oninput="window.vmSetMasterGain(this.value)">
+              </div>
+              <div class="vmix-readout">
+                <div>out: <b id="vm-m-status">LIVE</b></div>
+                <div>bridge: <b>SHM/UDP</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      wrap.appendChild(grid);
+      loadBundles();
+    }
+    return grid;
+  }
+
+  async function loadBundles() {
+    const sel = document.getElementById("vm-s0-bundle");
+    if (!sel || sel.options.length > 0) return;
+    try {
+      const r = await fetch("/api/neuro/catalog", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const raw = (d.engines || d.all || []).map(x => typeof x === "string" ? x : (x.bundle || x.name || "")).filter(Boolean);
+      const uniq = [...new Set(raw.map(x => x.endsWith(".synapsdsp") ? x : `${x}.synapsdsp`))];
+      sel.innerHTML = uniq.map(b => `<option value="${b}">${b.replace(".synapsdsp","")}</option>`).join("");
+    } catch (_) {}
+  }
+
+  async function sendPatch(patch) {
+    holdUntil = Date.now() + 2200;
+    try {
+      await fetch("/api/neuro/slots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slot_id: "s0", ...patch })
+      });
+    } catch (_) {}
+    await syncAll(true);
+  }
+
+  window.vmSetBundle = (bundle) => bundle && sendPatch({ bundle, brain_lock: true });
+  window.vmToggleLock = () => sendPatch({ bundle: state.bundle, brain_lock: !state.brain_lock });
+  window.vmToggleMute = () => sendPatch({ mute: !state.mute, gain: (state.mute && state.gain <= 0.01) ? 0.5 : state.gain });
+  window.vmSetGain = (v) => {
+    const g = Number(v);
+    state.gain = g;
+    const lbl = document.getElementById("vm-s0-gain-lbl");
+    if (lbl) lbl.textContent = g.toFixed(2);
+    return sendPatch({ gain: g });
+  };
+  window.vmSetPreset = (name) => {
+    const map = {
+      init: { gain: 0.5, fx_chain: [] },
+      deep_sub: { gain: 0.65, fx_chain: ["chain_filter", "sub_pump_duck"] },
+      dub_space: { gain: 0.55, fx_chain: ["cloud_reverb"] },
+      acid_drive: { gain: 0.72, fx_chain: ["chain_saturator", "chain_filter"] }
+    };
+    if (!map[name]) return;
+    state.preset = name;
+    return sendPatch(map[name]);
+  };
+  window.vmToggleMasterMute = async () => {
+    holdUntil = Date.now() + 1800;
+    const next = !state.master_mute;
+    try {
+      await fetch("/api/neuro/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: next ? "mute_all" : "unmute_all" })
+      });
+    } catch (_) {}
+    await syncAll(true);
+  };
+  window.vmSetMasterGain = async (v) => {
+    const g = Number(v);
+    state.master_gain = g;
+    const lbl = document.getElementById("vm-m-gain-lbl");
+    if (lbl) lbl.textContent = g.toFixed(2);
+    try {
+      await fetch("/api/neuro/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "master_gain", gain: g })
+      });
+    } catch (_) {}
+  };
+  window.vmCycleSat = async () => {
+    const next = Number(((state.sat_drive + 0.12) % 0.85).toFixed(2));
+    try {
+      await fetch("/api/neuro/slots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ master_fx: { sat_drive: next } })
+      });
+    } catch (_) {}
+    await syncAll(true);
+  };
+  window.vmSyncNow = async (force = true) => { await loadBundles(); await syncAll(force); };
+
+  function renderUI() {
+    ensureMixer();
+    const shortMod = String(state.bundle || "--").replace(".synapsdsp", "");
+    const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setT("vm-s0-lock-tag", state.brain_lock ? "LOCKED" : "FREE");
+    setT("vm-m-mod", shortMod);
+    setT("vm-m-mode", state.mode || "--");
+    setT("vm-m-peak", Number(state.peak || 0).toFixed(3));
+    setT("vm-s0-title", `s0 · ${shortMod}`);
+    setT("vm-s0-gain-lbl", Number(state.gain).toFixed(2));
+    setT("vm-s0-status", state.mute ? "MUTED" : "LIVE");
+    setT("vm-m-sat-tag", `sat ${Number(state.sat_drive).toFixed(2)}`);
+    setT("vm-m-sat", Number(state.sat_drive).toFixed(2));
+    setT("vm-m-rms", Number(state.rms || 0).toFixed(3));
+    setT("vm-m-gain-lbl", Number(state.master_gain).toFixed(2));
+    setT("vm-m-status", state.master_mute ? "MUTED" : "LIVE");
+
+    const lockBtn = document.getElementById("vm-s0-lock");
+    if (lockBtn) lockBtn.classList.toggle("active", state.brain_lock);
+    const muteBtn = document.getElementById("vm-s0-mute");
+    if (muteBtn) { muteBtn.textContent = state.mute ? "UNMUTE" : "MUTE"; muteBtn.classList.toggle("active", state.mute); }
+    const mMuteBtn = document.getElementById("vm-m-mute");
+    if (mMuteBtn) { mMuteBtn.textContent = state.master_mute ? "UNMUTE" : "MUTE"; mMuteBtn.classList.toggle("active", state.master_mute); }
+
+    const sel = document.getElementById("vm-s0-bundle");
+    if (sel && document.activeElement !== sel && [...sel.options].some(o => o.value === state.bundle)) {
+      sel.value = state.bundle;
+    }
+    const fS0 = document.getElementById("vm-s0-fader");
+    if (fS0 && document.activeElement !== fS0) fS0.value = String(state.gain);
+    const fM = document.getElementById("vm-m-fader");
+    if (fM && document.activeElement !== fM) fM.value = String(state.master_gain);
+
+    const pctS0 = Math.max(0, Math.min(100, (state.mute ? 0 : state.gain) * 80 + Number(state.rms || 0) * 180));
+    const pctM = Math.max(0, Math.min(100, (state.master_mute ? 0 : state.master_gain) * 75 + Number(state.rms || 0) * 200));
+    const mS0 = document.getElementById("vm-s0-meter");
+    if (mS0) mS0.style.height = `${pctS0.toFixed(1)}%`;
+    const mM = document.getElementById("vm-m-meter");
+    if (mM) mM.style.height = `${pctM.toFixed(1)}%`;
+  }
+
+  async function syncAll(force = false) {
+    ensureMixer();
+    if (!force && Date.now() < holdUntil) { renderUI(); return; }
+    try {
+      const [slR, tR] = await Promise.all([
+        fetch("/api/neuro/slots", { cache: "no-store" }),
+        fetch("/api/neuro/tensor", { cache: "no-store" })
+      ]);
+      const sl = slR.ok ? await slR.json() : {};
+      const t = tR.ok ? await tR.json() : {};
+      const s0 = (sl.slots && sl.slots.s0) || {};
+      const locked = Boolean(s0.brain_lock);
+      const bundle = locked ? (s0.bundle || t.bundle) : (t.bundle || s0.bundle || "bioluminiszens.synapsdsp");
+      const sig = `${bundle}|${locked}|${Boolean(s0.mute)}|${Number(s0.gain ?? 0.5).toFixed(2)}`;
+      state = {
+        ...state,
+        bundle,
+        brain_lock: locked,
+        mute: Boolean(s0.mute),
+        gain: Number(s0.gain ?? 0.5),
+        sat_drive: Number((sl.master_fx && sl.master_fx.sat_drive) ?? state.sat_drive ?? 0.16),
+        rms: Number(t.rms ?? 0),
+        peak: Number(t.peak ?? 0),
+        mode: t.mode || state.mode
+      };
+      const syncLbl = document.getElementById("vm-s0-sync");
+      if (syncLbl) syncLbl.textContent = sig === lastAppliedSig ? "synced" : "updated";
+      lastAppliedSig = sig;
+      renderUI();
+    } catch (_) { renderUI(); }
+  }
+
+  window.openOverlay = () => {
+    ensureMixer();
+    document.getElementById("vm-s0-bundle")?.focus();
+  };
+  window.openSlotOverlay = () => window.openOverlay();
+
+  ensureMixer();
+  syncAll(true);
+  /* disabled syncAll slot overwrite */
+})();
+</script>
+<script id="synaps-kill-dup-strips-js">
+(() => {
+  function hideDupStrips() {
+    const grid = document.getElementById("vmix-grid");
+    if (!grid) return;
+    document.querySelectorAll("body *").forEach(el => {
+      if (grid.contains(el) || el.contains(grid)) return;
+      const t = (el.textContent || "").trim();
+      if (
+        (t.startsWith("s0 ·") && t.includes("(") && el.offsetHeight > 0 && el.offsetHeight < 180) ||
+        (t.startsWith("MASTER STEREO") && el.querySelector && el.querySelector("input[type=range]") && el.offsetHeight < 220)
+      ) {
+        const card = el.closest("div,section") || el;
+        if (card && !grid.contains(card) && !card.contains(grid)) {
+          card.style.setProperty("display", "none", "important");
+        }
+      }
+    });
+  }
+  hideDupStrips();
+  setInterval(hideDupStrips, 1000);
+})();
+</script>
+<script id="synaps-cymatics-manifest-fix">
+(() => {
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const res = await origFetch(input, init);
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.includes("/api/neuro/manifest/") && res.ok) {
+      const clone = res.clone();
+      clone.json().then(d => {
+        const man = d.manifest || {};
+        const presetSel = document.getElementById("vm-s0-preset");
+        const presetsObj = d.presets || man.presets || {};
+        const names = Array.isArray(presetsObj)
+          ? presetsObj.map(x => typeof x === "string" ? x : (x.name || x.id || "")).filter(Boolean)
+          : Object.keys(presetsObj);
+        if (presetSel && names.length) {
+          presetSel.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join("");
+        }
+        const box = document.getElementById("vm-s0-params");
+        const params = Array.isArray(man.params) ? man.params : [];
+        if (box && params.length) {
+          box.innerHTML = params.map(pr => {
+            const id = pr.id || `p${pr.index ?? 0}`;
+            const min = Number(pr.min ?? 0), max = Number(pr.max ?? 1);
+            const step = Number(pr.step ?? 0.01), val = Number(pr.default ?? min);
+            const unit = pr.unit ? ` ${pr.unit}` : "";
+            return `<div class="vm-p-row">
+              <span title="${id}">${pr.name || id}</span>
+              <input type="range" min="${min}" max="${max}" step="${step}" value="${val}"
+                oninput="window.vmPreviewParam('${id}',this.value)"
+                onchange="window.vmCommitParam('${id}',this.value)">
+              <b id="vm-pv-${id}">${val}${unit}</b>
+            </div>`;
+          }).join("");
+        }
+      }).catch(() => {});
+    }
+    return res;
+  };
+})();
+</script>
+<script id="synaps-botanica-ui-fix">
+(() => {
+  let lastBundle = "";
+  const paramState = {};
+
+  function ensureBox() {
+    const opts = document.querySelector("#vmix-grid .vmix-col:first-child .vmix-opts");
+    if (!opts) return null;
+    let box = document.getElementById("vm-s0-params");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "vm-s0-params";
+      opts.appendChild(box);
+    }
+    return box;
+  }
+
+  function applyManifestData(bundle, d) {
+    const man = (d && d.manifest) || d || {};
+    const presetSel = document.getElementById("vm-s0-preset");
+    const presetsRaw = (d && d.presets) || man.presets || {};
+    let names = [];
+    if (Array.isArray(presetsRaw)) {
+      names = presetsRaw.map(x => typeof x === "string" ? x : (x.name || x.id || "")).filter(Boolean);
+    } else if (presetsRaw && typeof presetsRaw === "object") {
+      names = Object.keys(presetsRaw);
+    }
+    if (presetSel && names.length) {
+      const cur = presetSel.value;
+      presetSel.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join("");
+      if (names.includes(cur)) presetSel.value = cur;
+    }
+
+    const box = ensureBox();
+    const params = Array.isArray(man.params) ? man.params : [];
+    if (!box) return;
+    if (!params.length) {
+      box.innerHTML = `<div style="grid-column:1/-1;opacity:.7">keine Parameter im Manifest</div>`;
+      return;
+    }
+
+    box.innerHTML = params.map((pr, idx) => {
+      const id = pr.id || `p${pr.index ?? idx}`;
+      const min = Number(pr.min ?? 0);
+      const max = Number(pr.max ?? 1);
+      const step = Number(pr.step ?? 0.01);
+      const val = Number(paramState[id] ?? pr.default ?? min);
+      const unit = pr.unit ? ` ${pr.unit}` : "";
+      return `
+        <div class="vm-p-row">
+          <span title="${id}">${pr.name || id}</span>
+          <input type="range" min="${min}" max="${max}" step="${step}" value="${val}"
+            oninput="window.vmPreviewParam && window.vmPreviewParam('${id}',this.value)"
+            onchange="window.vmCommitParam && window.vmCommitParam('${id}',this.value)">
+          <b id="vm-pv-${id}">${val}${unit}</b>
+        </div>`;
+    }).join("");
+  }
+
+  async function loadBundleManifest(bundle, force = false) {
+    if (!bundle) return;
+    const clean = bundle.endsWith(".synapsdsp") ? bundle.slice(0, -10) : bundle;
+    if (!force && clean === lastBundle && document.getElementById("vm-s0-params")?.children.length) return;
+    lastBundle = clean;
+    try {
+      const r = await fetch(`/api/neuro/manifest/${encodeURIComponent(clean)}`, { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      applyManifestData(clean, d);
+    } catch (_) {}
+  }
+
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const res = await origFetch(input, init);
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.includes("/api/neuro/manifest/") && res.ok) {
+      const m = url.match(/\/api\/neuro\/manifest\/([^/?#]+)/);
+      const b = m ? decodeURIComponent(m[1]) : "";
+      res.clone().json().then(d => applyManifestData(b, d)).catch(() => {});
+    }
+    return res;
+  };
+
+  async function pollSlotBundle() {
+    ensureBox();
+    try {
+      const r = await fetch("/api/neuro/slots", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const b = d?.slots?.s0?.bundle;
+      if (b) await loadBundleManifest(b, false);
+    } catch (_) {}
+  }
+
+  pollSlotBundle();
+  /* disabled duplicate pollSlotBundle */
+})();
+</script>
+<script id="synaps-preset-faders-js">
+(() => {
+  let latestManifestPayload = null;
+  let activeBundle = "";
+
+  function updateTrackFill(input) {
+    if (!input) return;
+    const min = Number(input.min ?? 0);
+    const max = Number(input.max ?? 1);
+    const val = Number(input.value ?? min);
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    input.style.setProperty("--pct", pct.toFixed(1) + "%");
+  }
+
+  function refreshAllFaders() {
+    document.querySelectorAll("#vm-s0-params input[type='range']").forEach(updateTrackFill);
+  }
+
+  function formatVal(val, step) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "0";
+    if (Number(step) >= 1) return String(Math.round(n));
+    return n.toFixed(2);
+  }
+
+  function applyParamMap(paramMap, pushToBackend = false) {
+    if (!paramMap || typeof paramMap !== "object") return;
+    const box = document.getElementById("vm-s0-params");
+    if (!box) return;
+    Object.entries(paramMap).forEach(([pid, rawVal]) => {
+      const val = Number(rawVal);
+      if (!Number.isFinite(val)) return;
+      const inp = box.querySelector(`input[data-param-id="${CSS.escape(pid)}"]`);
+      const lbl = document.getElementById(`vm-pv-${pid}`);
+      if (inp) {
+        inp.value = String(val);
+        updateTrackFill(inp);
+        const unit = inp.dataset.unit || "";
+        if (lbl) lbl.textContent = formatVal(val, inp.step) + unit;
+      } else if (lbl) {
+        lbl.textContent = val.toFixed(2);
+      }
+      if (pushToBackend) {
+        fetch("/api/neuro/s0/param", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ param_id: pid, value: val })
+        }).catch(() => {});
+      }
+    });
+  }
+
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const res = await origFetch(input, init);
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.includes("/api/neuro/manifest/") && res.ok) {
+      const m = url.match(/\/api\/neuro\/manifest\/([^/?#]+)/);
+      activeBundle = m ? decodeURIComponent(m[1]) : activeBundle;
+      res.clone().json().then(d => {
+        latestManifestPayload = d;
+        const box = document.getElementById("vm-s0-params");
+        const params = d?.manifest?.params || [];
+        if (box && Array.isArray(params)) {
+          box.querySelectorAll("input[type='range']").forEach((inp, idx) => {
+            const pr = params[idx];
+            if (!pr) return;
+            const pid = pr.id || `p${idx}`;
+            inp.dataset.paramId = pid;
+            inp.dataset.unit = pr.unit ? ` ${pr.unit}` : "";
+            inp.addEventListener("input", () => {
+              updateTrackFill(inp);
+              const lbl = document.getElementById(`vm-pv-${pid}`);
+              if (lbl) lbl.textContent = formatVal(inp.value, inp.step) + inp.dataset.unit;
+            });
+            updateTrackFill(inp);
+          });
+        }
+      }).catch(() => {});
+    }
+    return res;
+  };
+
+  async function applyPreset(presetName) {
+    if (!presetName) return;
+    const presets = latestManifestPayload?.presets || latestManifestPayload?.manifest?.presets || {};
+    let presetObj = null;
+    if (Array.isArray(presets)) {
+      presetObj = presets.find(x => (x && (x.name === presetName || x.id === presetName)) || x === presetName) || null;
+    } else if (presets && typeof presets === "object") {
+      presetObj = presets[presetName] || null;
+    }
+
+    const pMap = presetObj && typeof presetObj === "object" ? (presetObj.params || presetObj) : null;
+    if (pMap && typeof pMap === "object") {
+      applyParamMap(pMap, true);
+    }
+
+    try {
+      await fetch("/api/neuro/s0/preset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset: presetName, bundle: activeBundle || undefined })
+      });
+    } catch (_) {}
+  }
+
+  window.vmSetPreset = applyPreset;
+
+  function bindPresetSelect() {
+    const sel = document.getElementById("vm-s0-preset");
+    if (!sel || sel.dataset.presetBound) return;
+    sel.dataset.presetBound = "1";
+    sel.addEventListener("change", () => applyPreset(sel.value));
+  }
+
+  bindPresetSelect();
+  refreshAllFaders();
+  setInterval(() => {
+    bindPresetSelect();
+    refreshAllFaders();
+  }, 1200);
+})();
+</script>
+<script id="synaps-grid-faders-footer-js">
+(() => {
+  function syncTrack(el) {
+    if (!el || el.type !== "range") return;
+    const min = Number(el.min ?? 0);
+    const max = Number(el.max ?? 1);
+    const val = Number(el.value ?? min);
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    el.style.setProperty("--pct", pct.toFixed(1) + "%");
+  }
+
+  function normalizeFooter() {
+    const candidates = Array.from(document.querySelectorAll("body > div, body > footer, body > section"))
+      .filter(el => {
+        const t = (el.textContent || "").trim();
+        return t.includes("Co-Pilot:") && t.includes("dsp:OK");
+      });
+    candidates.forEach(bar => {
+      bar.style.setProperty("display", "flex", "important");
+      bar.style.setProperty("flex-direction", "row", "important");
+      bar.style.setProperty("flex-wrap", "nowrap", "important");
+      bar.style.setProperty("align-items", "center", "important");
+      bar.style.setProperty("justify-content", "space-between", "important");
+      bar.style.setProperty("height", "26px", "important");
+      bar.style.setProperty("min-height", "26px", "important");
+      bar.style.setProperty("padding", "0 12px", "important");
+      bar.style.setProperty("white-space", "nowrap", "important");
+      bar.style.setProperty("overflow", "hidden", "important");
+      Array.from(bar.children).forEach(ch => {
+        ch.style.setProperty("position", "static", "important");
+        ch.style.setProperty("transform", "none", "important");
+        ch.style.setProperty("margin", "0", "important");
+        ch.style.setProperty("white-space", "nowrap", "important");
+      });
+    });
+  }
+
+  function tick() {
+    document.querySelectorAll("#vm-s0-params input[type='range']").forEach(syncTrack);
+    normalizeFooter();
+  }
+
+  tick();
+  setInterval(tick, 1000);
+})();
+</script>
+<script id="synaps-footer-vfaders-js">
+(() => {
+  function syncFooter() {
+    const all = Array.from(document.querySelectorAll("body *"));
+    const leftEl = all.find(el => el.children.length === 0 && (el.textContent || "").includes("Co-Pilot:"));
+    const seqEl  = all.find(el => el.children.length === 0 && /^SEQ\s+\d+/.test((el.textContent || "").trim()));
+    const rightEl = all.find(el => el.children.length === 0 && (el.textContent || "").includes("dsp:OK"));
+    if (!leftEl && !rightEl) return;
+
+    let bar = document.getElementById("synaps-single-footer");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "synaps-single-footer";
+      bar.innerHTML = `<span id="ssf-left"></span><span id="ssf-right"></span>`;
+      document.body.appendChild(bar);
+    }
+
+    const lTxt = (leftEl?.textContent || "").trim();
+    const sTxt = (seqEl?.textContent || "").trim();
+    const rTxt = (rightEl?.textContent || "").trim();
+
+    const lOut = document.getElementById("ssf-left");
+    const rOut = document.getElementById("ssf-right");
+    if (lOut) lOut.textContent = [lTxt, sTxt].filter(Boolean).join("   ·   ");
+    if (rOut) rOut.textContent = rTxt;
+
+    // Originale versetzte Footer-Zeilen ausblenden, damit nichts doppelt liegt
+    [leftEl, seqEl, rightEl].forEach(el => {
+      if (!el || bar.contains(el)) return;
+      const row = el.closest("div,footer,section");
+      if (row && row !== document.body && row.offsetHeight < 90 && !row.contains(document.getElementById("vmix-grid"))) {
+        row.style.setProperty("display", "none", "important");
+      }
+    });
+  }
+
+  syncFooter();
+  setInterval(syncFooter, 1000);
+})();
+</script>
+<script id="synaps-vfader-fill-js">
+(() => {
+  function parseValFromCard(card, fallback) {
+    const txt = (card.textContent || "");
+    const m = txt.match(/(0(?:\.\d+)?|1(?:\.0+)?)/);
+    return m ? Number(m[1]) : fallback;
+  }
+
+  function syncVerticalFaders() {
+    const grid = document.getElementById("vmix-grid");
+    if (!grid) return;
+
+    const cards = Array.from(grid.querySelectorAll(".vmix-col")).filter(c => {
+      const t = c.textContent || "";
+      return t.includes("renderer: synced") || t.includes("bridge: SHM/UDP");
+    });
+
+    cards.forEach((card, idx) => {
+      const fallback = idx === 0 ? 0.65 : 0.5;
+      const val = Math.max(0, Math.min(1, parseValFromCard(card, fallback)));
+      const pctStr = (val * 100).toFixed(1) + "%";
+
+      // Originalen leeren Range-Input/Track dezent ausblenden, falls vorhanden
+      const rng = card.querySelector("input[type='range']");
+      if (rng) {
+        rng.style.setProperty("opacity", "0", "important");
+        rng.style.setProperty("position", "absolute", "important");
+        rng.style.setProperty("pointer-events", "none", "important");
+      }
+
+      let wrap = card.querySelector(".synaps-vf-wrap");
+      if (!wrap) {
+        const oldRail = Array.from(card.querySelectorAll("div")).find(d => {
+          const r = d.getBoundingClientRect();
+          return !d.classList.contains("synaps-vf-wrap") && r.height > 70 && r.width < 45;
+        });
+        wrap = document.createElement("div");
+        wrap.className = "synaps-vf-wrap";
+        wrap.innerHTML = `<div class="synaps-vf-fill"></div><div class="synaps-vf-thumb"></div>`;
+        if (oldRail && oldRail.parentElement) {
+          oldRail.replaceWith(wrap);
+        } else {
+          card.prepend(wrap);
+        }
+      }
+
+      wrap.style.setProperty("--vf-pct", pctStr);
+      wrap.style.setProperty("--vf-pct-num", String(val));
+    });
+  }
+
+  syncVerticalFaders();
+  // cleaned
+})();
+</script>
+<script id="synaps-vfader-drag-js">
+(() => {
+  const dragLockUntil = [0, 0];
+  const localVals = [null, null];
+
+  function setCardValueLabel(card, val) {
+    const txt = val.toFixed(2);
+    const header = card.firstElementChild;
+    if (header) {
+      const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        if (/^\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*$/.test(n.nodeValue || "")) {
+          n.nodeValue = " " + txt;
+          return;
+        }
+      }
+    }
+    const spans = Array.from(card.querySelectorAll("span,b,div"));
+    const target = spans.find(el => el.children.length === 0 && /^\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*$/.test(el.textContent || ""));
+    if (target) target.textContent = txt;
+  }
+
+  async function commitFader(idx, val) {
+    const v = Number(val.toFixed(2));
+    if (idx === 0) {
+      try {
+        await fetch("/api/neuro/slots", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slot_id: "s0", gain: v })
+        });
+      } catch (_) {}
+    } else {
+      for (const [url, payload] of [
+        ["/api/neuro/slots", { master_fx: { gain: v } }],
+        ["/api/neuro/mixer", { master_gain: v, gain: v }]
+      ]) {
+        try {
+          const r = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          if (r.ok) break;
+        } catch (_) {}
+      }
+    }
+  }
+
+  function applyVisual(card, wrap, idx, val) {
+    const clamped = Math.max(0, Math.min(1, val));
+    localVals[idx] = clamped;
+    wrap.style.setProperty("--vf-pct", (clamped * 100).toFixed(1) + "%");
+    wrap.style.setProperty("--vf-pct-num", String(clamped));
+    setCardValueLabel(card, clamped);
+  }
+
+  function wireVerticalFaders() {
+    const grid = document.getElementById("vmix-grid");
+    if (!grid) return;
+
+    const cards = Array.from(grid.querySelectorAll(".vmix-col")).filter(c => {
+      const t = c.textContent || "";
+      return t.includes("renderer: synced") || t.includes("bridge: SHM/UDP");
+    });
+
+    cards.forEach((card, idx) => {
+      const wrap = card.querySelector(".synaps-vf-wrap");
+      if (!wrap) return;
+
+      if (Date.now() < dragLockUntil[idx] && localVals[idx] !== null) {
+        applyVisual(card, wrap, idx, localVals[idx]);
+      }
+
+      if (wrap.dataset.dragWired) return;
+      wrap.dataset.dragWired = "1";
+
+      let active = false;
+      const valFromClientY = (clientY) => {
+        const rect = wrap.getBoundingClientRect();
+        const pad = 2;
+        const innerH = Math.max(1, rect.height - pad * 2);
+        const rel = (rect.bottom - pad - clientY) / innerH;
+        return Math.max(0, Math.min(1, rel));
+      };
+
+      wrap.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        active = true;
+        wrap.setPointerCapture(ev.pointerId);
+        dragLockUntil[idx] = Date.now() + 2500;
+        const v = valFromClientY(ev.clientY);
+        applyVisual(card, wrap, idx, v);
+      });
+
+      wrap.addEventListener("pointermove", (ev) => {
+        if (!active) return;
+        dragLockUntil[idx] = Date.now() + 2500;
+        const v = valFromClientY(ev.clientY);
+        applyVisual(card, wrap, idx, v);
+      });
+
+      const finish = (ev) => {
+        if (!active) return;
+        active = false;
+        try { wrap.releasePointerCapture(ev.pointerId); } catch (_) {}
+        const v = valFromClientY(ev.clientY);
+        applyVisual(card, wrap, idx, v);
+        dragLockUntil[idx] = Date.now() + 2000;
+        commitFader(idx, v);
+      };
+
+      wrap.addEventListener("pointerup", finish);
+      wrap.addEventListener("pointercancel", finish);
+    });
+  }
+
+  wireVerticalFaders();
+  // cleaned
+})();
+</script>
+<script id="synaps-vfader-truth-js">
+(() => {
+  const lockUntil = [0, 0];
+  const dragVal = [null, null];
+  let serverVals = [1.0, 0.55];
+  let isDraggingAny = false;
+
+  function writeCardLabel(card, val) {
+    const txt = Number(val).toFixed(2);
+    const header = card.firstElementChild;
+    if (header) {
+      const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        if (/^\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*$/.test(n.nodeValue || "")) {
+          n.nodeValue = " " + txt;
+          return;
+        }
+      }
+    }
+  }
+
+  function paint(card, wrap, idx, val) {
+    const v = Math.max(0, Math.min(1, Number(val)));
+    wrap.style.setProperty("--vf-pct", (v * 100).toFixed(1) + "%");
+    wrap.style.setProperty("--vf-pct-num", String(v));
+    writeCardLabel(card, v);
+  }
+
+  async function pullServerState() {
+    if (isDraggingAny) return;
+    try {
+      const r = await fetch("/api/neuro/slots", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const s0g = d?.slots?.s0?.gain;
+      const mg = d?.master_fx?.gain;
+      if (typeof s0g === "number" && Date.now() >= lockUntil[0]) serverVals[0] = s0g;
+      if (typeof mg === "number" && Date.now() >= lockUntil[1]) serverVals[1] = mg;
+    } catch (_) {}
+  }
+
+  async function pushVal(idx, val) {
+    const v = Number(Math.max(0, Math.min(1, val)).toFixed(2));
+    const payload = idx === 0
+      ? { slot_id: "s0", gain: v }
+      : { master_fx: { gain: v } };
+    try {
+      await fetch("/api/neuro/slots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch (_) {}
+    serverVals[idx] = v;
+  }
+
+  function bindCards() {
+    const grid = document.getElementById("vmix-grid");
+    if (!grid) return;
+    const cards = Array.from(grid.querySelectorAll(".vmix-col")).filter(c => {
+      const t = c.textContent || "";
+      return t.includes("renderer: synced") || t.includes("bridge: SHM/UDP");
+    });
+
+    cards.forEach((card, idx) => {
+      const wrap = card.querySelector(".synaps-vf-wrap");
+      if (!wrap) return;
+
+      const activeVal = (Date.now() < lockUntil[idx] && dragVal[idx] !== null)
+        ? dragVal[idx]
+        : serverVals[idx];
+      paint(card, wrap, idx, activeVal);
+
+      if (wrap.dataset.truthWiredV2) return;
+      wrap.dataset.truthWiredV2 = "1";
+
+      let dragging = false;
+      const fromY = (clientY) => {
+        const rect = wrap.getBoundingClientRect();
+        const pad = 2;
+        const h = Math.max(1, rect.height - pad * 2);
+        return Math.max(0, Math.min(1, (rect.bottom - pad - clientY) / h));
+      };
+
+      wrap.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragging = true;
+        isDraggingAny = true;
+        wrap.setPointerCapture(e.pointerId);
+        lockUntil[idx] = Date.now() + 8000;
+        dragVal[idx] = fromY(e.clientY);
+        paint(card, wrap, idx, dragVal[idx]);
+      }, true);
+
+      wrap.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        e.stopPropagation();
+        lockUntil[idx] = Date.now() + 8000;
+        dragVal[idx] = fromY(e.clientY);
+        paint(card, wrap, idx, dragVal[idx]);
+      }, true);
+
+      const endDrag = async (e) => {
+        if (!dragging) return;
+        dragging = false;
+        isDraggingAny = false;
+        try { wrap.releasePointerCapture(e.pointerId); } catch (_) {}
+        const v = fromY(e.clientY);
+        dragVal[idx] = v;
+        serverVals[idx] = v;
+        lockUntil[idx] = Date.now() + 8000;
+        paint(card, wrap, idx, v);
+        await pushVal(idx, v);
+      };
+
+      wrap.addEventListener("pointerup", endDrag, true);
+      wrap.addEventListener("pointercancel", endDrag, true);
+    });
+  }
+
+  pullServerState().then(bindCards);
+  setInterval(async () => {
+    await pullServerState();
+    bindCards();
+  }, 2500);
+})();
+</script>
+<script id="synaps-vfader-match-js">
+(() => {
+  const lockUntil = [0, 0];
+  const dragVal = [null, null];
+  let serverVals = [1.0, 0.55];
+  let isDragging = false;
+
+  function detectIdx(card) {
+    const t = (card.textContent || "");
+    if (t.includes("MASTER STEREO")) return 1;
+    if (t.includes("s0 ·") || t.includes("renderer:") || t.includes("status: LIVE")) return 0;
+    return -1;
+  }
+
+  function setLabel(card, idx, val) {
+    const txt = Number(val).toFixed(2);
+    let lbl = card.querySelector(`.synaps-vf-val[data-vf-idx="${idx}"]`);
+    if (!lbl) {
+      const header = card.firstElementChild;
+      if (header) {
+        const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = walker.nextNode())) {
+          if (/^\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*$/.test(n.nodeValue || "")) {
+            const sp = document.createElement("span");
+            sp.className = "synaps-vf-val";
+            sp.dataset.vfIdx = String(idx);
+            sp.style.cssText = "color:#7df9ff;font-weight:700;margin-left:auto;";
+            sp.textContent = txt;
+            n.parentNode.replaceChild(sp, n);
+            lbl = sp;
+            break;
+          }
+        }
+      }
+    }
+    if (lbl) lbl.textContent = txt;
+  }
+
+  function paint(card, wrap, idx, val) {
+    const v = Math.max(0, Math.min(1, Number(val)));
+    wrap.dataset.vfIdx = String(idx);
+    wrap.style.setProperty("--vf-pct", (v * 100).toFixed(1) + "%");
+    wrap.style.setProperty("--vf-pct-num", String(v));
+    setLabel(card, idx, v);
+  }
+
+  async function pullState() {
+    if (isDragging) return;
+    try {
+      const r = await fetch("/api/neuro/slots", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const s0g = d?.slots?.s0?.gain;
+      const mg = d?.master_fx?.gain;
+      if (typeof s0g === "number" && Date.now() >= lockUntil[0]) serverVals[0] = s0g;
+      if (typeof mg === "number" && Date.now() >= lockUntil[1]) serverVals[1] = mg;
+    } catch (_) {}
+  }
+
+  async function pushVal(idx, val) {
+    const v = Number(Math.max(0, Math.min(1, val)).toFixed(2));
+    const payload = idx === 0
+      ? { slot_id: "s0", gain: v }
+      : { master_fx: { gain: v } };
+    try {
+      await fetch("/api/neuro/slots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+    } catch (_) {}
+    serverVals[idx] = v;
+  }
+
+  function wire() {
+    const grid = document.getElementById("vmix-grid");
+    if (!grid) return;
+
+    const cards = Array.from(grid.querySelectorAll(".vmix-col"));
+    cards.forEach((card) => {
+      const idx = detectIdx(card);
+      if (idx < 0) return;
+      const wrap = card.querySelector(".synaps-vf-wrap");
+      if (!wrap) return;
+
+      const curVal = (Date.now() < lockUntil[idx] && dragVal[idx] !== null)
+        ? dragVal[idx]
+        : serverVals[idx];
+      paint(card, wrap, idx, curVal);
+
+      if (wrap.dataset.matchWired) return;
+      wrap.dataset.matchWired = "1";
+
+      let active = false;
+      const fromY = (clientY) => {
+        const rect = wrap.getBoundingClientRect();
+        const pad = 2;
+        const h = Math.max(1, rect.height - pad * 2);
+        return Math.max(0, Math.min(1, (rect.bottom - pad - clientY) / h));
+      };
+
+      wrap.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        active = true;
+        isDragging = true;
+        wrap.setPointerCapture(e.pointerId);
+        lockUntil[idx] = Date.now() + 8000;
+        dragVal[idx] = fromY(e.clientY);
+        paint(card, wrap, idx, dragVal[idx]);
+      }, true);
+
+      wrap.addEventListener("pointermove", (e) => {
+        if (!active) return;
+        e.stopPropagation();
+        lockUntil[idx] = Date.now() + 8000;
+        dragVal[idx] = fromY(e.clientY);
+        paint(card, wrap, idx, dragVal[idx]);
+      }, true);
+
+      const finish = async (e) => {
+        if (!active) return;
+        active = false;
+        isDragging = false;
+        try { wrap.releasePointerCapture(e.pointerId); } catch (_) {}
+        const v = fromY(e.clientY);
+        dragVal[idx] = v;
+        serverVals[idx] = v;
+        lockUntil[idx] = Date.now() + 8000;
+        paint(card, wrap, idx, v);
+        await pushVal(idx, v);
+      };
+
+      wrap.addEventListener("pointerup", finish, true);
+      wrap.addEventListener("pointercancel", finish, true);
+    });
+  }
+
+  pullState().then(wire);
+  setInterval(async () => {
+    await pullState();
+    wire();
+  }, 2500);
+})();
 </script>
 </body>
 </html>

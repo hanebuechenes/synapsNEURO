@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0",
+  "patch": {
+    "slots": [
+      {
+        "slot_id": "s0",
+        "bundle": "bessel_caustic.synapsdsp",
+        "enabled": true,
+        "mute": true,
+        "solo": false,
+        "gain": 0.8,
+        "send_sat": 0.15,
+        "send_space": 0.0,
+        "locks": [],
+        "params": {}
+      },
+      {
+        "slot_id": "s1",
+        "bundle": "solaris.synapsdsp",
+        "enabled": true,
+        "mute": true,
+        "solo": false,
+        "gain": 0.8,
+        "send_sat": 0.0,
+        "send_space": 0.0,
+        "locks": [],
+        "params": {}
+      },
+      {
+        "slot_id": "s2",
+        "bundle": "chaos_lab.synapsdsp",
+        "enabled": true,
+        "mute": true,
+        "solo": false,
+        "gain": 0.0,
+        "send_sat": 0.0,
+        "send_space": 0.0,
+        "locks": [],
+        "params": {}
+      },
+      {
+        "slot_id": "s3",
+        "bundle": "dark_pad_drone.synapsdsp",
+        "enabled": true,
+        "mute": true,
+        "solo": false,
+        "gain": 0.8,
+        "send_sat": 0.0,
+        "send_space": 0.0,
+        "locks": [],
+        "params": {}
+      }
+    ],
+    "routing": [
+      {
+        "from": "s0",
+        "to": "bus_fx",
+        "weight": 0.5,
+        "mode": "send"
+      },
+      {
+        "from": "s1",
+        "to": "bus_fx",
+        "weight": 0.5,
+        "mode": "send"
+      },
+      {
+        "from": "bus_fx",
+        "to": "s2",
+        "weight": 1.0,
+        "mode": "bus"
+      },
+      {
+        "from": "bus_fx",
+        "to": "s3",
+        "weight": 1.0,
+        "mode": "bus"
+      }
+    ],
+    "master_fx": {
+      "dc_blocker_hz": 20.0,
+      "soft_clip_drive": 1.15,
+      "limiter_ceiling_db": -1.0
+    },
+    "neuro_params": {
+      "mode": "brain",
+      "drift_hz": 0.04,
+      "morph_sec": 30.0,
+      "seed_window": 64
+    },
+    "fx_chains": {
+      "channel_default": [
+        "chain_saturator.synapsdsp"
+      ],
+      "master": [
+        "chain_saturator.synapsdsp",
+        "tape_echo.synapsdsp"
+      ]
+    }
+  },
+  "tensor_frame": {
+    "seq": 0,
+    "mode": "autonomous",
+    "ts_ms": 0,
+    "slots": [],
+    "master": {
+      "rms": 0.0,
+      "peak": 0.0,
+      "dc_offset": 0.0,
+      "clips": 0
+    },
+    "bridge": {
+      "connected": false,
+      "source": "local",
+      "buffered_frames": 0
+    }
+  }
+}

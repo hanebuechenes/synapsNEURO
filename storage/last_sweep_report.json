@@ -1,0 +1,45 @@
+{
+  "ts": 1798222213,
+  "total_modules": 135,
+  "swept": 132,
+  "skipped_banned": [
+    "boltzmann_wash",
+    "deep_sub",
+    "lorenz_sub"
+  ],
+  "missing_bundles": [],
+  "chain_count": 9,
+  "dry_run": false,
+  "post_summary": [
+    {
+      "ok": true,
+      "transport": "outbox_jsonl",
+      "path": "/opt/synapsNEURO/storage/telemetry_outbox.jsonl",
+      "events": 32
+    },
+    {
+      "ok": true,
+      "transport": "outbox_jsonl",
+      "path": "/opt/synapsNEURO/storage/telemetry_outbox.jsonl",
+      "events": 32
+    },
+    {
+      "ok": true,
+      "transport": "outbox_jsonl",
+      "path": "/opt/synapsNEURO/storage/telemetry_outbox.jsonl",
+      "events": 32
+    },
+    {
+      "ok": true,
+      "transport": "outbox_jsonl",
+      "path": "/opt/synapsNEURO/storage/telemetry_outbox.jsonl",
+      "events": 32
+    },
+    {
+      "ok": true,
+      "transport": "outbox_jsonl",
+      "path": "/opt/synapsNEURO/storage/telemetry_outbox.jsonl",
+      "events": 4
+    }
+  ]
+}
