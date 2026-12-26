@@ -497,18 +497,6 @@ def create_app(runner) -> FastAPI:
             res = {"mode": mode, "error": str(exc)}
         return {"ok": True, **res}
 
-    async def api_brain_mode(request: Request) -> dict:
-        payload = await request.json()
-        if not isinstance(payload, dict):
-            payload = {}
-        mode = str(payload.get("mode", "co-pilot"))
-        if hasattr(runner, "brain_bridge"):
-            runner.brain_bridge.set_mode(mode)
-        try:
-            res = _brain_http_post("/api/mode", {"mode": mode})
-        except Exception as exc:
-            res = {"mode": mode, "error": str(exc)}
-        return {"ok": True, **res}
 
     
     @app.post("/api/brain/command")
@@ -933,7 +921,8 @@ def create_app(runner) -> FastAPI:
                 "send_space": 0.18,
                 "brain_lock": True,
             })
-            s0["brain_lock"] = True
+            if "brain_lock" not in s0:
+                s0["brain_lock"] = False
 
             batch_paused = (target_mode == "live")
             live_paused = (target_mode == "batch_audit")
@@ -982,6 +971,94 @@ def create_app(runner) -> FastAPI:
         v = max(0.0, min(2.0, float(data.get("master_gain", 1.0))))
         _MGP("/opt/synapsNEURO/.master_gain.json").write_text(_mgw.dumps({"master_gain": v}) + "\n", encoding="utf-8")
         return {"ok": True, "master_gain": v}
+
+    @app.get("/api/neuro/s0/schema")
+    async def neuro_s0_schema():
+        import json as _s0j
+        from pathlib import Path as _S0P
+        ov_path = _S0P("/opt/synapsNEURO/.slot_overrides.json")
+        bundle = "aether.synapsdsp"
+        if ov_path.exists():
+            try:
+                d = _s0j.loads(ov_path.read_text(encoding="utf-8"))
+                b = ((d.get("slots") or {}).get("s0") or {}).get("bundle")
+                if b:
+                    bundle = str(b)
+            except Exception:
+                pass
+        bname = _S0P(bundle).name
+        if not bname.endswith(".synapsdsp"):
+            bname += ".synapsdsp"
+        bdir = _S0P("/opt/synapsDSP/modules") / bname
+        manifest = {}
+        man_file = bdir / "manifest.json"
+        if man_file.exists():
+            try:
+                manifest = _s0j.loads(man_file.read_text(encoding="utf-8"))
+            except Exception:
+                manifest = {}
+        presets = []
+        pdir = bdir / "presets"
+        if pdir.is_dir():
+            for pf in sorted(pdir.glob("*.json")):
+                try:
+                    presets.append({"name": pf.stem, "data": _s0j.loads(pf.read_text(encoding="utf-8"))})
+                except Exception:
+                    pass
+        return {"ok": True, "slot_id": "s0", "bundle": bname, "exists": bdir.is_dir(), "params": manifest.get("params") or [], "presets": presets}
+
+    @app.post("/api/neuro/s0/param")
+    async def neuro_s0_param(req: Request):
+        import json as _pjson, socket as _psock
+        data = await req.json()
+        if not isinstance(data, dict) or not data.get("param_id"):
+            return {"ok": False, "error": "param_id required"}
+        cmd = {"cmd": "set_param", "slot_id": "s0", "param_id": str(data["param_id"]), "value": float(data.get("value", 0.0))}
+        sock = _psock.socket(_psock.AF_INET, _psock.SOCK_DGRAM)
+        sock.settimeout(0.2)
+        try:
+            sock.sendto(_pjson.dumps(cmd).encode("utf-8"), ("127.0.0.1", 18765))
+        finally:
+            sock.close()
+        return {"ok": True, "udp_sent": cmd}
+
+    @app.post("/api/neuro/s0/preset")
+    async def neuro_s0_preset(req: Request):
+        import json as _prjson, socket as _prsock, time as _prt
+        from pathlib import Path as _PRP
+        data = await req.json()
+        name = str((data or {}).get("name") or "default").strip()
+        ov_path = _PRP("/opt/synapsNEURO/.slot_overrides.json")
+        bundle = "aether.synapsdsp"
+        if ov_path.exists():
+            try:
+                d = _prjson.loads(ov_path.read_text(encoding="utf-8"))
+                b = ((d.get("slots") or {}).get("s0") or {}).get("bundle")
+                if b:
+                    bundle = str(b)
+            except Exception:
+                pass
+        bname = _PRP(bundle).name
+        if not bname.endswith(".synapsdsp"):
+            bname += ".synapsdsp"
+        pfile = _PRP("/opt/synapsDSP/modules") / bname / "presets" / f"{name}.json"
+        if not pfile.exists():
+            return {"ok": False, "error": f"preset not found: {name}"}
+        pdata = _prjson.loads(pfile.read_text(encoding="utf-8"))
+        params = pdata.get("params") if isinstance(pdata, dict) else {}
+        sent = []
+        sock = _prsock.socket(_prsock.AF_INET, _prsock.SOCK_DGRAM)
+        sock.settimeout(0.2)
+        try:
+            for k, v in (params or {}).items():
+                if isinstance(v, (int, float)):
+                    cmd = {"cmd": "set_param", "slot_id": "s0", "param_id": str(k), "value": float(v)}
+                    sock.sendto(_prjson.dumps(cmd).encode("utf-8"), ("127.0.0.1", 18765))
+                    sent.append(cmd)
+                    _prt.sleep(0.015)
+        finally:
+            sock.close()
+        return {"ok": True, "bundle": bname, "preset": name, "sent_count": len(sent)}
 
     @app.post("/api/neuro/slots")
     async def neuro_slots_post(req: Request):
