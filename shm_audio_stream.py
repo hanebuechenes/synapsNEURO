@@ -7,7 +7,7 @@ import time
 HOST, PORT = "0.0.0.0", 8097
 SHM_PATH = "/dev/shm/synaps_neuro_pcm"
 CHUNK = 2048
-STREAM_GAIN = 1.5
+STREAM_GAIN = 1.0
 
 HDR_U = struct.Struct("<QIII")
 Q_U = struct.Struct("<Q")
@@ -22,6 +22,10 @@ MM_SIZE = len(MM)
 
 def handle_client(conn: socket.socket, addr) -> None:
     try:
+        try:
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         try:
             conn.settimeout(1.0)
             _ = conn.recv(4096)
@@ -56,6 +60,7 @@ def handle_client(conn: socket.socket, addr) -> None:
         resyncs = 0
         underruns = 0
         partial = 0
+        need_ramp = False
         last_log = time.monotonic()
 
         while True:
@@ -65,26 +70,26 @@ def handle_client(conn: socket.socket, addr) -> None:
                 resyncs += 1
                 aligned = max(0, w - target_lag)
                 cursor = aligned - (aligned % 256)
+                need_ramp = True
 
             avail = w - cursor
             if avail <= 0:
                 underruns += 1
                 for i in range(CHUNK):
                     fade = 0.985 ** i
-                    li = int(prev_l * STREAM_GAIN * fade * 32767.0)
-                    ri = int(prev_r * STREAM_GAIN * fade * 32767.0)
-                    li = max(-32768, min(32767, li))
-                    ri = max(-32768, min(32767, ri))
+                    li = max(-32768, min(32767, int(prev_l * STREAM_GAIN * fade * 32767.0)))
+                    ri = max(-32768, min(32767, int(prev_r * STREAM_GAIN * fade * 32767.0)))
                     HH_P.pack_into(out_mv, i * 4, li, ri)
                 prev_l *= 0.985 ** CHUNK
                 prev_r *= 0.985 ** CHUNK
                 if abs(prev_l) < 1e-4:
                     prev_l = prev_r = 0.0
+                need_ramp = True
             else:
                 n = min(CHUNK, avail)
                 if n < CHUNK:
                     partial += 1
-                ramp_len = min(64, n) if resyncs > 0 else 0
+                ramp_len = min(64, n) if need_ramp else 0
                 for i in range(n):
                     off = data_offset + ((cursor + i) % ring_cap) * frame_bytes
                     if off + 8 > MM_SIZE:
@@ -101,6 +106,7 @@ def handle_client(conn: socket.socket, addr) -> None:
                     ri = max(-32768, min(32767, int(r * STREAM_GAIN * 32767.0)))
                     HH_P.pack_into(out_mv, i * 4, li, ri)
                     prev_l, prev_r = l, r
+                need_ramp = False
                 if n < CHUNK:
                     for i in range(n, CHUNK):
                         fade = 0.96 ** (i - n + 1)
@@ -108,6 +114,7 @@ def handle_client(conn: socket.socket, addr) -> None:
                         ri = max(-32768, min(32767, int(prev_r * STREAM_GAIN * fade * 32767.0)))
                         HH_P.pack_into(out_mv, i * 4, li, ri)
                     prev_l = prev_r = 0.0
+                    need_ramp = True
                 cursor += n
 
             conn.sendall(out_mv)
