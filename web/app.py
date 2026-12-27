@@ -1167,7 +1167,7 @@ def create_app(runner) -> FastAPI:
                 sid = data.get("slot_id")
                 if sid:
                     cur = dict(slots_src.get(sid) or {})
-                    for key in ("bundle", "mute", "solo", "gain", "send_sat", "send_space", "fx_chain", "brain_lock"):
+                    for key in ("bundle", "mute", "solo", "gain", "send_space", "fx_chain", "brain_lock"):
                         if key in data:
                             cur[key] = data[key]
                     slots_src[sid] = cur
@@ -1190,7 +1190,7 @@ def create_app(runner) -> FastAPI:
                 sid = data.get("slot_id")
                 if sid:
                     entry = dict(disk_slots.get(sid) or {})
-                    for key in ("bundle", "mute", "solo", "gain", "send_sat", "send_space", "fx_chain", "brain_lock"):
+                    for key in ("bundle", "mute", "solo", "gain", "send_space", "fx_chain", "brain_lock"):
                         if key in data:
                             entry[key] = data[key]
                     disk_slots[sid] = entry
@@ -1278,8 +1278,8 @@ def create_app(runner) -> FastAPI:
                     "mute": bool(data.get("mute", False)),
                     "solo": bool(data.get("solo", False)),
                     "gain": float(data.get("gain", 0.8)),
-                    "send_sat": float(data.get("send_sat", 0.15)),
-                    "send_space": float(data.get("send_space", 0.25)),
+                    "send_sat": 0.0,
+                    "send_space": 0.0,
                 }
                 sock.sendto(_ujson.dumps(mix_cmd).encode("utf-8"), ("127.0.0.1", 18765))
                 if not data.get("bundle"):

@@ -1204,10 +1204,10 @@
     const CTRL_URLS  = ["/api/neuro/control"];
     let catalog = { engines: [], fx: [], all: [] };
     const DEFAULTS = [
-      { slot_id: "s0", bundle: "bessel_caustic.synapsdsp", mute: false, gain: 0.8, send_sat: 0.15, send_space: 0.2, rms: 0, peak: 0 },
-      { slot_id: "s1", bundle: "solaris.synapsdsp", mute: false, gain: 0.8, send_sat: 0.1, send_space: 0.35, rms: 0, peak: 0 },
-      { slot_id: "s2", bundle: "mechanica.synapsdsp", mute: false, gain: 0.8, send_sat: 0.2, send_space: 0.05, rms: 0, peak: 0 },
-      { slot_id: "s3", bundle: "dark_pad_drone.synapsdsp", mute: false, gain: 0.8, send_sat: 0.05, send_space: 0.45, rms: 0, peak: 0 }
+      { slot_id: "s0", bundle: "bessel_caustic.synapsdsp", mute: false, gain: 0.8, send_space: 0.2, rms: 0, peak: 0 },
+      { slot_id: "s1", bundle: "solaris.synapsdsp", mute: false, gain: 0.8, send_space: 0.35, rms: 0, peak: 0 },
+      { slot_id: "s2", bundle: "mechanica.synapsdsp", mute: false, gain: 0.8, send_space: 0.05, rms: 0, peak: 0 },
+      { slot_id: "s3", bundle: "dark_pad_drone.synapsdsp", mute: false, gain: 0.8, send_space: 0.45, rms: 0, peak: 0 }
     ];
     let latest = null, brainMeta = null, slotOverrides = {}, masterFx = { bpm: 128, sat_drive: 0.25, tape_feedback: 0.32 };
     let t = 0, uRms = 0.08, uPeak = 0.2, uDim = 0, streamOn = false, allMuted = false, slotRms = [0.05,0.05,0.05,0.05];
@@ -1269,7 +1269,6 @@
           ...s, ...ov, slot_id: sid, bundle,
           gain: Number(ov.gain ?? s.gain ?? 0.8),
           mute: ov.mute !== null && ov.mute !== undefined ? ov.mute : Boolean(s.mute),
-          send_sat: Number(ov.send_sat ?? s.send_sat ?? 0.15),
           send_space: Number(ov.send_space ?? s.send_space ?? 0.2)
         };
       });
@@ -1375,7 +1374,7 @@ function ensureStripsOnce(slots) {
         <div class="mono">FX CHAIN (${fxList.length})</div>
         <div class="pills">${fxList.map(fx=>`<button class="${chain.has(fx)?"active":""}" onclick="toggleFx('${sid}','${fx}')">${fx.replace(".synapsdsp","")}</button>`).join("")}</div>
         <div class="p-row"><span>gain</span><input type="range" min="0" max="1.2" step="0.02" value="${s.gain}" onchange="postSlot({slot_id:'${sid}',gain:Number(this.value)});openSlotOverlay('${sid}')" /><span class="mono">${Number(s.gain).toFixed(2)}</span></div>
-        <div class="p-row"><span>sat_send</span><input type="range" min="0" max="1" step="0.02" value="${s.send_sat}" onchange="postSlot({slot_id:'${sid}',send_sat:Number(this.value)});openSlotOverlay('${sid}')" /><span class="mono">${Number(s.send_sat).toFixed(2)}</span></div>
+        <div class="p-row"><span>sat_send</span><input type="range" min="0" max="1" step="0.02" value="${s.send_sat}" onchange="postSlot({slot_id:'${sid}'});openSlotOverlay('${sid}')" /><span class="mono">${Number(s.send_sat).toFixed(2)}</span></div>
         <div class="p-row"><span>tape_send</span><input type="range" min="0" max="1" step="0.02" value="${s.send_space}" onchange="postSlot({slot_id:'${sid}',send_space:Number(this.value)});openSlotOverlay('${sid}')" /><span class="mono">${Number(s.send_space).toFixed(2)}</span></div>
       `);
     };
@@ -1486,7 +1485,7 @@ function ensureStripsOnce(slots) {
       const w=mc.width,h=mc.height,slots=effectiveSlots();
       mctx.clearRect(0,0,w,h);
       const fx=[{x:w*0.70,y:h*0.30,lbl:"MASTER"},{x:w*0.70,y:h*0.70,lbl:"SHM"}], mx=w*0.89, my=h*0.5;
-      const s0 = slots[0] || { slot_id: "s0", mute: false, gain: 0.8, send_sat: 0.1, send_space: 0.2 };
+      const s0 = slots[0] || { slot_id: "s0", mute: false, gain: 0.8, send_space: 0.2 };
       const s0x = w*0.14, s0y = h*0.50;
       const rawChain = (window.fxState && Array.isArray(window.fxState.s0)) ? window.fxState.s0 : [];
       const chainLabels = rawChain.map(x => String(x).replace(/^chain_/, "").replace(/\.synapsdsp$/, ""));
@@ -1885,7 +1884,6 @@ function ensureStripsOnce(slots) {
       bundle,
       mute: Boolean(existing.mute),
       gain: typeof existing.gain === "number" ? existing.gain : 0.8,
-      send_sat: typeof existing.send_sat === "number" ? existing.send_sat : 0.15,
       send_space: typeof existing.send_space === "number" ? existing.send_space : 0.25,
       fx_chain: Array.isArray(existing.fx_chain) ? existing.fx_chain : ["chain_saturator"],
       brain_lock: Boolean(locks[slotId])
@@ -1952,7 +1950,6 @@ function ensureStripsOnce(slots) {
           bundle: s.bundle || "bessel_caustic.synapsdsp",
           mute: !Boolean(s.mute),
           gain,
-          send_sat: typeof s.send_sat === "number" ? s.send_sat : 0.15,
           send_space: typeof s.send_space === "number" ? s.send_space : 0.25,
           fx_chain: Array.isArray(s.fx_chain) ? s.fx_chain : ["chain_saturator"]
         };
@@ -3392,12 +3389,12 @@ function ensureStripsOnce(slots) {
             <div class="vmix-controls master-mode">
               <button type="button" id="vm-m-mute" onclick="window.vmToggleMasterMute()">MUTE</button>
               <button type="button" onclick="window.vmSyncNow(true)">SYNC</button>
-              <button type="button" id="vm-m-sat-btn" onclick="window.vmCycleSat()">SAT +</button>
+              
             </div>
             <div class="vmix-meta">
               <div>bus <b>STEREO</b></div>
               <div>rms <b id="vm-m-rms">0.000</b></div>
-              <div>sat <b id="vm-m-sat">0.16</b></div>
+              
             </div>
           </div>
           <div class="vmix-strip">
@@ -3492,18 +3489,7 @@ function ensureStripsOnce(slots) {
       });
     } catch (_) {}
   };
-  window.vmCycleSat = async () => {
-    const next = Number(((state.sat_drive + 0.12) % 0.85).toFixed(2));
-    try {
-      await fetch("/api/neuro/slots", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ master_fx: { sat_drive: next } })
-      });
-    } catch (_) {}
-    await syncAll(true);
-  };
-  window.vmSyncNow = async (force = true) => { await loadBundles(); await syncAll(force); };
+    window.vmSyncNow = async (force = true) => { await loadBundles(); await syncAll(force); };
 
   function renderUI() {
     ensureMixer();
