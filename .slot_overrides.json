@@ -1,1 +1,0 @@
-{"slots": {"s0": {"bundle": "botanica.synapsdsp", "mute": false, "solo": false, "gain": 0.5, "send_sat": 0.0, "send_space": 0.0, "brain_lock": true, "fx_chain": ["chain_filter", "sub_pump_duck"]}}, "master_fx": {"gain": 0.8}}

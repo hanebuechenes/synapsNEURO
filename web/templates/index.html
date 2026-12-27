@@ -792,6 +792,209 @@
     box-shadow: 0 0 12px rgba(0, 229, 255, 0.25) !important;
   }
 </style>
+<style id="synaps-fx-block-css">
+  #synaps-fx-card {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    min-width: 250px !important;
+    flex: 1 1 280px !important;
+  }
+  .sfx-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font: 10.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #9cb6d4;
+  }
+  .sfx-head b {
+    color: #7df9ff;
+    letter-spacing: 0.06em;
+  }
+  .sfx-toolbar {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .sfx-toolbar select {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: rgba(9, 19, 34, 0.92);
+    color: #d8e8f8;
+    border: 1px solid rgba(125, 249, 255, 0.25);
+    border-radius: 6px;
+    padding: 4px 6px;
+    font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .sfx-btn {
+    background: rgba(12, 28, 48, 0.9);
+    color: #cfe8ff;
+    border: 1px solid rgba(125, 249, 255, 0.28);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font: 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor: pointer;
+  }
+  .sfx-btn:hover {
+    border-color: #00e5ff;
+    color: #ffffff;
+  }
+  .sfx-btn.primary {
+    background: rgba(0, 184, 230, 0.22);
+    border-color: #00e5ff;
+    color: #7df9ff;
+  }
+  .sfx-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 210px;
+    overflow-y: auto;
+  }
+  .sfx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 7px;
+    border-radius: 6px;
+    background: rgba(10, 20, 34, 0.65);
+    border: 1px solid rgba(125, 249, 255, 0.14);
+    font: 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #dcebf7;
+  }
+  .sfx-item.off {
+    opacity: 0.48;
+  }
+  .sfx-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sfx-actions {
+    display: flex;
+    gap: 4px;
+    flex: 0 0 auto;
+  }
+  .sfx-actions button {
+    background: transparent;
+    color: #9cb6d4;
+    border: 1px solid rgba(125, 249, 255, 0.18);
+    border-radius: 4px;
+    padding: 2px 5px;
+    font: 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor: pointer;
+  }
+  .sfx-actions button:hover {
+    color: #7df9ff;
+    border-color: #00e5ff;
+  }
+  .sfx-status {
+    font: 9.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #7aa0c4;
+    min-height: 14px;
+  }
+</style>
+<style id="synaps-fx-pos-css">
+  #vmix-grid {
+    display: grid !important;
+    grid-template-columns: minmax(260px, 1fr) minmax(300px, 1.35fr) minmax(280px, 1fr) !important;
+    gap: 12px !important;
+    align-items: start !important;
+  }
+  #synaps-fx-card {
+    grid-column: 3 !important;
+    grid-row: 1 / span 2 !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    align-self: stretch !important;
+  }
+  #vm-s0-params {
+    padding-top: 10px !important;
+    scroll-padding-top: 10px !important;
+  }
+</style>
+<style id="synaps-fx-final-css">
+  #vmix-grid .vmix-col {
+    overflow: visible !important;
+  }
+  #vm-s0-params {
+    padding-top: 14px !important;
+    margin-top: 10px !important;
+  }
+  #synaps-fx-card {
+    border: 1px solid rgba(125, 249, 255, 0.22) !important;
+    border-radius: 10px !important;
+    padding: 10px !important;
+    background: rgba(7, 15, 27, 0.78) !important;
+  }
+</style>
+<style id="synaps-fx-leds-css">
+  @keyframes synapsLedPulse {
+    0%, 100% { opacity: 1; box-shadow: 0 0 8px rgba(0, 245, 212, 0.85); }
+    50% { opacity: 0.45; box-shadow: 0 0 3px rgba(0, 245, 212, 0.35); }
+  }
+  .synaps-led {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #00f5d4;
+    animation: synapsLedPulse 1.4s ease-in-out infinite;
+    flex: 0 0 auto;
+  }
+  .synaps-led.warn { background: #ffb703; box-shadow: 0 0 8px rgba(255, 183, 3, 0.7); }
+  .synaps-led.off  { background: #5c6f82; animation: none; box-shadow: none; }
+
+  .sfx-item {
+    flex-wrap: wrap !important;
+    gap: 6px 8px !important;
+  }
+  .sfx-item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 6px;
+  }
+  .sfx-preset-sel {
+    width: 100%;
+    background: rgba(7, 15, 27, 0.92);
+    color: #bfe8ff;
+    border: 1px solid rgba(125, 249, 255, 0.22);
+    border-radius: 5px;
+    padding: 3px 6px;
+    font: 9.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .sfx-meter {
+    display: flex;
+    justify-content: space-between;
+    font: 9.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #8fb4d6;
+    padding-top: 4px;
+    border-top: 1px solid rgba(125, 249, 255, 0.12);
+  }
+  .sfx-meter b { color: #7df9ff; font-weight: 600; }
+
+  /* Saubere horizontale Fader ohne Clipping */
+  #vm-s0-params {
+    max-height: 250px !important;
+    padding-top: 6px !important;
+  }
+  #vm-s0-params input[type="range"] {
+    height: 18px !important;
+    background: transparent !important;
+  }
+  #vm-s0-params input[type="range"]::-webkit-slider-thumb {
+    width: 12px !important;
+    height: 14px !important;
+    margin-top: -5px !important;
+    border-radius: 2px !important;
+    background: linear-gradient(180deg, #e8fdff 0%, #00d8f6 100%) !important;
+  }
+</style>
 </head>
 <body>
   <canvas id="bio-gl"></canvas>
@@ -1044,7 +1247,7 @@
 
     const audioEl = document.getElementById("srv-audio");
     document.getElementById("btn-stream").onclick = (e) => {
-      if (!streamOn) { audioEl.src="/api/neuro/stream.wav?t=live?t="+Date.now(); audioEl.play().catch(()=>{}); streamOn=true; e.target.textContent="SERVER AUDIO: ON"; e.target.classList.add("active"); }
+      if (!streamOn) { audioEl.src="/api/neuro/stream.wav?t="+Date.now(); audioEl.play().catch(()=>{}); streamOn=true; e.target.textContent="SERVER AUDIO: ON"; e.target.classList.add("active"); }
       else { audioEl.pause(); audioEl.removeAttribute("src"); audioEl.load(); streamOn=false; e.target.textContent="SERVER AUDIO: OFF"; e.target.classList.remove("active"); }
     };
 
@@ -4209,6 +4412,430 @@ function ensureStripsOnce(slots) {
     await pullState();
     wire();
   }, 2500);
+})();
+</script>
+<script id="synaps-init-pull-mute-js">
+(() => {
+  let masterMuted = false;
+
+  async function fetchSlots() {
+    try {
+      const r = await fetch("/api/neuro/slots", { cache: "no-store" });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function findMasterMuteBtn() {
+    const grid = document.getElementById("vmix-grid");
+    if (!grid) return null;
+    const busCard = Array.from(grid.querySelectorAll(".vmix-col"))
+      .find(c => (c.textContent || "").includes("MASTER") && (c.textContent || "").includes("SAT +"));
+    if (!busCard) return null;
+    return Array.from(busCard.querySelectorAll("button"))
+      .find(b => (b.textContent || "").trim().toUpperCase() === "MUTE") || null;
+  }
+
+  function paintMuteBtn(btn, muted) {
+    if (!btn) return;
+    btn.dataset.muted = muted ? "1" : "0";
+    btn.textContent = muted ? "UNMUTE" : "MUTE";
+    btn.style.borderColor = muted ? "#ff5c7a" : "";
+    btn.style.color = muted ? "#ffd6de" : "";
+    btn.style.background = muted ? "rgba(255, 70, 105, 0.28)" : "";
+  }
+
+  async function syncMasterMuteState() {
+    const d = await fetchSlots();
+    const btn = findMasterMuteBtn();
+    if (!d || !btn) return;
+    const fx = d.master_fx || {};
+    if (typeof fx.mute === "boolean") {
+      masterMuted = fx.mute;
+    } else if (typeof fx.gain === "number" && fx.gain === 0 && btn.dataset.userMuted === "1") {
+      masterMuted = true;
+    }
+    paintMuteBtn(btn, masterMuted);
+  }
+
+  function bindMasterMute() {
+    const btn = findMasterMuteBtn();
+    if (!btn || btn.dataset.mmuteBound) return;
+    btn.dataset.mmuteBound = "1";
+    btn.addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      masterMuted = !masterMuted;
+      btn.dataset.userMuted = masterMuted ? "1" : "0";
+      paintMuteBtn(btn, masterMuted);
+      try {
+        await fetch("/api/neuro/slots", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            master_fx: { mute: masterMuted, gain: masterMuted ? 0.0 : 0.55 }
+          })
+        });
+      } catch (_) {}
+    }, true);
+  }
+
+  function kickInitialSync() {
+    bindMasterMute();
+    syncMasterMuteState();
+    window.dispatchEvent(new Event("resize"));
+  }
+
+  window.addEventListener("load", () => {
+    kickInitialSync();
+    setTimeout(kickInitialSync, 600);
+  });
+  setTimeout(kickInitialSync, 600);
+  setInterval(() => {
+    bindMasterMute();
+    syncMasterMuteState();
+  }, 2500);
+})();
+</script>
+<script id="synaps-fx-block-js">
+(() => {
+  const AVAILABLE_CHAINS = [
+    "chain_filter.synapsdsp",
+    "chain_comp.synapsdsp",
+    "chain_duck.synapsdsp",
+    "chain_saturator.synapsdsp",
+    "chain_bitcrusher.synapsdsp",
+    "chain_chorus.synapsdsp",
+    "chain_phaser.synapsdsp",
+    "chain_delay.synapsdsp",
+    "chain_reverb.synapsdsp"
+  ];
+
+  let chainItems = [];
+  let bypassed = false;
+  let loadedOnce = false;
+
+  function setStatus(msg) {
+    const el = document.getElementById("sfx-status");
+    if (el) el.textContent = msg;
+  }
+
+  function renderChain() {
+    const list = document.getElementById("sfx-list");
+    if (!list) return;
+    if (!chainItems.length) {
+      list.innerHTML = `<div class="sfx-status">Kette leer — Insert wählen und + klicken.</div>`;
+      return;
+    }
+    list.innerHTML = chainItems.map((item, idx) => `
+      <div class="sfx-item ${bypassed ? "off" : ""}">
+        <span class="sfx-name" title="${item}">${idx + 1}. ${item.replace(/\.synapsdsp$/, "")}</span>
+        <div class="sfx-actions">
+          <button type="button" data-act="up" data-idx="${idx}" title="Nach oben">↑</button>
+          <button type="button" data-act="down" data-idx="${idx}" title="Nach unten">↓</button>
+          <button type="button" data-act="del" data-idx="${idx}" title="Entfernen">×</button>
+        </div>
+      </div>
+    `).join("");
+
+    list.querySelectorAll("button[data-act]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.dataset.idx);
+        const act = btn.dataset.act;
+        if (act === "up" && idx > 0) {
+          [chainItems[idx - 1], chainItems[idx]] = [chainItems[idx], chainItems[idx - 1]];
+        } else if (act === "down" && idx < chainItems.length - 1) {
+          [chainItems[idx + 1], chainItems[idx]] = [chainItems[idx], chainItems[idx + 1]];
+        } else if (act === "del") {
+          chainItems.splice(idx, 1);
+        }
+        renderChain();
+      });
+    });
+  }
+
+  async function pullChain() {
+    try {
+      const r = await fetch("/api/neuro/fx_chain", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const raw = Array.isArray(d?.fx_chain) ? d.fx_chain : (Array.isArray(d?.chains?.s0) ? d.chains.s0 : []);
+      chainItems = raw.filter(x => typeof x === "string" && x.startsWith("chain_") && x.endsWith(".synapsdsp"));
+      renderChain();
+      setStatus(`${chainItems.length} Inserts geladen`);
+    } catch (_) {}
+  }
+
+  async function applyChain() {
+    const payloadChain = bypassed ? [] : chainItems.slice();
+    setStatus("Sende Kette an Renderer...");
+    try {
+      const r = await fetch("/api/neuro/fx_chain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slot_id: "s0", fx_chain: payloadChain })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.ok !== false) {
+        setStatus(bypassed ? "Bypass aktiv (0 Inserts)" : `Aktiv: ${chainItems.length} Inserts`);
+      } else {
+        setStatus("Fehler beim Setzen der Kette");
+      }
+    } catch (_) {
+      setStatus("Netzwerkfehler bei /api/neuro/fx_chain");
+    }
+  }
+
+  function ensureFxCard() {
+    const grid = document.getElementById("vmix-grid");
+    if (!grid || document.getElementById("synaps-fx-card")) return;
+
+    const card = document.createElement("div");
+    card.id = "synaps-fx-card";
+    card.className = "vmix-col";
+    card.innerHTML = `
+      <div class="sfx-head">
+        <b>s0 · FX CHAIN</b>
+        <button type="button" class="sfx-btn" id="sfx-bypass">BYPASS</button>
+      </div>
+      <div class="sfx-toolbar">
+        <select id="sfx-select">
+          ${AVAILABLE_CHAINS.map(c => `<option value="${c}">${c.replace(/\.synapsdsp$/, "")}</option>`).join("")}
+        </select>
+        <button type="button" class="sfx-btn" id="sfx-add">+</button>
+        <button type="button" class="sfx-btn primary" id="sfx-apply">APPLY</button>
+      </div>
+      <div class="sfx-list" id="sfx-list"></div>
+      <div class="sfx-status" id="sfx-status">bereit</div>
+    `;
+
+    grid.appendChild(card);
+
+    document.getElementById("sfx-add")?.addEventListener("click", () => {
+      const sel = document.getElementById("sfx-select");
+      if (sel && sel.value) {
+        chainItems.push(sel.value);
+        renderChain();
+        setStatus("Nicht angewendet — APPLY klicken");
+      }
+    });
+
+    document.getElementById("sfx-apply")?.addEventListener("click", applyChain);
+
+    const bpBtn = document.getElementById("sfx-bypass");
+    bpBtn?.addEventListener("click", () => {
+      bypassed = !bypassed;
+      bpBtn.textContent = bypassed ? "UNBYPASS" : "BYPASS";
+      renderChain();
+      applyChain();
+    });
+
+    if (!loadedOnce) {
+      loadedOnce = true;
+      pullChain();
+    }
+  }
+
+  ensureFxCard();
+  setTimeout(ensureFxCard, 600);
+  setInterval(ensureFxCard, 2000);
+})();
+</script>
+<script id="synaps-fx-pos-js">
+(() => {
+  function placeFxCard() {
+    const grid = document.getElementById("vmix-grid");
+    const card = document.getElementById("synaps-fx-card");
+    if (!grid || !card) return;
+    if (card.parentElement !== grid) {
+      grid.appendChild(card);
+    }
+    const cols = Array.from(grid.querySelectorAll(":scope > .vmix-col"));
+    const masterCard = cols.find(c => c !== card && (c.textContent || "").includes("MASTER STEREO"));
+    if (masterCard && masterCard.nextElementSibling !== card) {
+      masterCard.after(card);
+    }
+  }
+  placeFxCard();
+  setTimeout(placeFxCard, 400);
+  setInterval(placeFxCard, 2000);
+})();
+</script>
+<script id="synaps-fx-leds-js">
+(() => {
+  const presetCache = {};
+  const selectedPresets = {};
+
+  async function loadFxPresets(bundleName) {
+    if (presetCache[bundleName]) return presetCache[bundleName];
+    const stem = bundleName.replace(/\.synapsdsp$/, "");
+    try {
+      const r = await fetch(`/api/neuro/manifest/${encodeURIComponent(stem)}`, { cache: "no-store" });
+      if (r.ok) {
+        const d = await r.json();
+        const raw = d?.presets || d?.manifest?.presets || {};
+        const list = Array.isArray(raw)
+          ? raw.map(x => typeof x === "string" ? x : (x.name || x.id || "")).filter(Boolean)
+          : Object.keys(raw || {});
+        if (list.length) {
+          presetCache[bundleName] = list;
+          return list;
+        }
+      }
+    } catch (_) {}
+    const fallback = ["init", "deep_dub", "subtle_glue", "wide_space"];
+    presetCache[bundleName] = fallback;
+    return fallback;
+  }
+
+  function enhanceFxCard() {
+    const card = document.getElementById("synaps-fx-card");
+    if (!card) return;
+
+    const head = card.querySelector(".sfx-head");
+    if (head && !head.querySelector(".synaps-led")) {
+      const led = document.createElement("span");
+      led.className = "synaps-led";
+      led.id = "sfx-led";
+      head.prepend(led);
+    }
+
+    let meter = document.getElementById("sfx-meter");
+    if (!meter) {
+      meter = document.createElement("div");
+      meter.id = "sfx-meter";
+      meter.className = "sfx-meter";
+      meter.innerHTML = `<span>RMS <b id="sfx-rms">--</b></span><span>PEAK <b id="sfx-pk">--</b></span><span>BUS <b id="sfx-bus">LIVE</b></span>`;
+      card.appendChild(meter);
+    }
+
+    const list = document.getElementById("sfx-list");
+    if (!list) return;
+
+    list.querySelectorAll(".sfx-item").forEach(async (row) => {
+      if (row.dataset.presetReady) return;
+      row.dataset.presetReady = "1";
+      const nameEl = row.querySelector(".sfx-name");
+      const actionsEl = row.querySelector(".sfx-actions");
+      const bundle = (nameEl?.getAttribute("title") || "").trim();
+      if (!bundle) return;
+
+      if (nameEl && actionsEl && !row.querySelector(".sfx-item-top")) {
+        const top = document.createElement("div");
+        top.className = "sfx-item-top";
+        top.appendChild(nameEl);
+        top.appendChild(actionsEl);
+        row.prepend(top);
+      }
+
+      const presets = await loadFxPresets(bundle);
+      const sel = document.createElement("select");
+      sel.className = "sfx-preset-sel";
+      sel.innerHTML = presets.map(pName => `<option value="${pName}">${pName}</option>`).join("");
+      if (selectedPresets[bundle]) sel.value = selectedPresets[bundle];
+      sel.addEventListener("change", async () => {
+        selectedPresets[bundle] = sel.value;
+        const st = document.getElementById("sfx-status");
+        if (st) st.textContent = `${bundle.replace(/\.synapsdsp$/, "")}: ${sel.value}`;
+        try {
+          await fetch("/api/neuro/s0/preset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ bundle, preset: sel.value })
+          });
+        } catch (_) {}
+      });
+      row.appendChild(sel);
+    });
+  }
+
+  async function pollMetersAndLeds() {
+    const led = document.getElementById("sfx-led");
+    const bp = document.getElementById("sfx-bypass");
+    const isBypass = (bp?.textContent || "").trim().toUpperCase() === "UNBYPASS";
+    if (led) {
+      led.classList.remove("warn", "off");
+      if (isBypass) led.classList.add("warn");
+    }
+    try {
+      const r = await fetch("/api/neuro/slots", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const rms = d?.telemetry?.rms ?? d?.rms;
+      const pk  = d?.telemetry?.peak ?? d?.peak;
+      const elR = document.getElementById("sfx-rms");
+      const elP = document.getElementById("sfx-pk");
+      const elB = document.getElementById("sfx-bus");
+      if (elR && typeof rms === "number") elR.textContent = rms.toFixed(3);
+      if (elP && typeof pk === "number") elP.textContent = pk.toFixed(3);
+      if (elB) elB.textContent = isBypass ? "BYPASS" : "LIVE";
+    } catch (_) {}
+  }
+
+  enhanceFxCard();
+  pollMetersAndLeds();
+  setInterval(() => {
+    enhanceFxCard();
+    pollMetersAndLeds();
+  }, 1500);
+})();
+</script>
+<script id="synaps-fx-real-presets-js">
+(() => {
+  const manifestCache = {};
+
+  async function getManifest(bundle) {
+    if (manifestCache[bundle]) return manifestCache[bundle];
+    const stem = bundle.replace(/\.synapsdsp$/, "");
+    const r = await fetch(`/api/neuro/manifest/${encodeURIComponent(stem)}`, { cache: "no-store" });
+    if (!r.ok) return null;
+    const d = await r.json();
+    manifestCache[bundle] = d;
+    return d;
+  }
+
+  function applyPresetValuesToRow(row, presetObj) {
+    if (!row || !presetObj || typeof presetObj !== "object") return;
+    const values = presetObj.params || presetObj.values || presetObj;
+    if (!values || typeof values !== "object") return;
+    row.querySelectorAll(".sfx-params label").forEach(lbl => {
+      const key = lbl.getAttribute("title");
+      const inp = lbl.querySelector("input[type='range']");
+      if (key && inp && typeof values[key] === "number") {
+        inp.value = String(values[key]);
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+  }
+
+  async function syncRowPresets(row) {
+    const bundle = (row.querySelector(".sfx-name")?.getAttribute("title") || "").trim();
+    const sel = row.querySelector(".sfx-preset-sel");
+    if (!bundle || !sel || sel.dataset.realLoaded === "1") return;
+
+    const d = await getManifest(bundle);
+    const presets = d?.presets;
+    if (!presets || typeof presets !== "object") return;
+    const names = Object.keys(presets);
+    if (!names.length) return;
+
+    const prev = sel.value;
+    sel.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join("");
+    if (prev && names.includes(prev)) sel.value = prev;
+    sel.dataset.realLoaded = "1";
+
+    sel.addEventListener("change", () => {
+      applyPresetValuesToRow(row, presets[sel.value]);
+    });
+  }
+
+  setInterval(() => {
+    document.querySelectorAll("#sfx-list .sfx-item").forEach(row => {
+      syncRowPresets(row).catch(() => {});
+    });
+  }, 1500);
 })();
 </script>
 </body>

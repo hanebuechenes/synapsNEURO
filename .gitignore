@@ -8,3 +8,9 @@ node_modules/
 .DS_Store
 state.json
 synaps_neuro.db
+
+# synapsNEURO runtime state
+.fx_chains.json
+.brain_decision_status.json
+.master_gain.json
+.slot_overrides.json

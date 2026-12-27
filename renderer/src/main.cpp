@@ -145,34 +145,33 @@ static float read_cached_master_gain() {
 
 inline void neuro_shm_push_stereo(const float* l, const float* r, size_t n) {
     NeuroShmRing* ring = neuro_shm_ring();
-    if (!ring || n == 0) return;
-    static float last_l = 0.0f;
-    static float last_r = 0.0f;
-    static bool has_last = false;
-    uint64_t idx = ring->write_idx.load(std::memory_order_relaxed);
+    if (!ring || n == 0 || !l || !r) return;
     const uint32_t cap = ring->capacity_frames;
-    const size_t xfade = (n < 32) ? n : 32;
-    float end_l = l[n - 1];
-    float end_r = r[n - 1];
+    if (cap == 0) return;
+    static float prev_end_l = 0.0f;
+    static float prev_end_r = 0.0f;
+    static bool have_prev = false;
+    uint64_t idx = ring->write_idx.load(std::memory_order_relaxed);
+    const size_t xfade = (n < 8) ? n : 8;
     for (size_t i = 0; i < n; ++i) {
         float sl = l[i];
         float sr = r[i];
-        if (has_last && i < xfade) {
+        if (!std::isfinite(sl) || std::fabs(sl) > 16.0f) sl = 0.0f;
+        if (!std::isfinite(sr) || std::fabs(sr) > 16.0f) sr = 0.0f;
+        if (have_prev && i < xfade) {
             const float t = static_cast<float>(i + 1) / static_cast<float>(xfade);
-            sl = last_l * (1.0f - t) + sl * t;
-            sr = last_r * (1.0f - t) + sr * t;
+            sl = prev_end_l * (1.0f - t) + sl * t;
+            sr = prev_end_r * (1.0f - t) + sr * t;
         }
         uint64_t pos = (idx + i) % cap;
         ring->data[pos * 2 + 0] = sl;
         ring->data[pos * 2 + 1] = sr;
         if (i + 1 == n) {
-            end_l = sl;
-            end_r = sr;
+            prev_end_l = sl;
+            prev_end_r = sr;
+            have_prev = true;
         }
     }
-    last_l = end_l;
-    last_r = end_r;
-    has_last = true;
     ring->write_idx.store(idx + n, std::memory_order_release);
 }
 } // namespace
@@ -598,6 +597,7 @@ public:
             ++neuro_step_idx;
             neuro_next_step_sample = static_cast<uint64_t>(neuro_step_idx * samples_per_step);
         }
+        slot_event_count = 0; // TEST: Clock-Events aus
         constexpr int kBlock = 256;
         std::vector<float> bus_l(kBlock, 0.0f), bus_r(kBlock, 0.0f);
         double master_dc = 0.0;
@@ -631,6 +631,12 @@ public:
                 ctx.num_frames = kBlock;
                 ctx.sample_rate = sr_;
                 used_dsp = (s.api->process(s.inst, &ctx) == SYNAPS_DSP_OK);
+                if (used_dsp) {
+                    for (int k = 0; k < kBlock; ++k) {
+                        if (!std::isfinite(out_l[k]) || std::fabs(out_l[k]) > 16.0f) out_l[k] = 0.0f;
+                        if (!std::isfinite(out_r[k]) || std::fabs(out_r[k]) > 16.0f) out_r[k] = 0.0f;
+                    }
+                }
             }
 
             if (used_dsp && !s.fx_chain.empty()) {
@@ -645,6 +651,10 @@ public:
                     fx_ctx.num_frames = kBlock;
                     fx_ctx.sample_rate = sr_;
                     if (fx.api->process(fx.inst, &fx_ctx) == SYNAPS_DSP_OK) {
+                        for (int k = 0; k < kBlock; ++k) {
+                            if (!std::isfinite(fx_l[k]) || std::fabs(fx_l[k]) > 16.0f) fx_l[k] = 0.0f;
+                            if (!std::isfinite(fx_r[k]) || std::fabs(fx_r[k]) > 16.0f) fx_r[k] = 0.0f;
+                        }
                         out_l = fx_l;
                         out_r = fx_r;
                     }
@@ -890,11 +900,15 @@ int main() {
             engine.drain_cmds(mod_root);
             std::string frame;
             {
-                std::lock_guard<std::mutex> lk(engine_audio_mtx);
-                frame = engine.build_tensor_json(false);
+                std::unique_lock<std::mutex> lk(engine_audio_mtx, std::try_to_lock);
+                if (lk.owns_lock()) {
+                    frame = engine.build_tensor_json(false);
+                }
             }
-            sendto(srv, frame.data(), frame.size(), 0,
-                   reinterpret_cast<sockaddr*>(&ui_addr), sizeof(ui_addr));
+            if (!frame.empty()) {
+                sendto(srv, frame.data(), frame.size(), 0,
+                       reinterpret_cast<sockaddr*>(&ui_addr), sizeof(ui_addr));
+            }
             next_regen += std::chrono::milliseconds(250);
             auto now = clock::now();
             if (next_regen > now) {
