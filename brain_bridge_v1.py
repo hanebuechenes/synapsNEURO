@@ -9,7 +9,7 @@ def load_autonomous_pool_modules(fallback=None):
     try:
         if _AP_FILE.exists():
             data = _ap_json.loads(_AP_FILE.read_text(encoding="utf-8"))
-            mods = [m for m in (data.get("modules") or []) if isinstance(m, str) and m.endswith(".synapsdsp")]
+            mods = [m for m in (data.get("modules") or []) if isinstance(m, str) and m.endswith(".synapsdsp") and not _qf_is_quarantined(m)]
             if mods:
                 return mods
     except Exception:
@@ -31,6 +31,40 @@ def pick_next_autonomous_bundle(slot_id, current_slots_bundles, candidates, hist
         del _AP_HISTORY[:-128]
     return choice
 # --- AUTONOMOUS_POOL_GUARD_END ---
+
+# --- QUARANTINE_FEEDBACK_V1 ---
+import hashlib as _qf_hashlib
+_QF_STATE_PATH = _AP_Path("/opt/synapsNEURO/storage/quarantine_hashes.json")
+_QF_MOD_ROOT = _AP_Path("/opt/synapsDSP/modules")
+
+def _qf_bundle_sha(bundle_name: str) -> str:
+    bdir = _QF_MOD_ROOT / bundle_name
+    if not bdir.exists():
+        return ""
+    h = _qf_hashlib.sha256()
+    for fp in sorted(bdir.rglob("*")):
+        if fp.is_file() and fp.suffix in {".so", ".json", ".toml", ".yaml"}:
+            h.update(fp.name.encode("utf-8"))
+            h.update(fp.read_bytes())
+    return h.hexdigest()[:16]
+
+def _qf_is_quarantined(bundle_name: str) -> bool:
+    try:
+        if not _QF_STATE_PATH.exists():
+            return False
+        data = _ap_json.loads(_QF_STATE_PATH.read_text(encoding="utf-8"))
+        entries = data.get("bundles") if isinstance(data, dict) else {}
+        entry = entries.get(bundle_name) if isinstance(entries, dict) else None
+        if not isinstance(entry, dict):
+            return False
+        pinned_sha = str(entry.get("sha256") or "")
+        if not pinned_sha:
+            return True
+        return _qf_bundle_sha(bundle_name) == pinned_sha
+    except Exception:
+        return False
+# --- /QUARANTINE_FEEDBACK_V1 ---
+
 
 
 

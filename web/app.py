@@ -660,6 +660,8 @@ def create_app(runner) -> FastAPI:
         async def _gen():
             yield _wav_hdr(48000, 2, 16)
             reader = writer = None
+            # SYNAPS_STREAM_GAIN_SMOOTH_V1
+            _smooth_g = _get_master_gain()
             try:
                 reader, writer = await _aio.open_connection("127.0.0.1", 8097)
                 writer.write(b"GET /raw HTTP/1.1\r\nHost: 127.0.0.1:8097\r\nConnection: close\r\n\r\n")
@@ -674,11 +676,13 @@ def create_app(runner) -> FastAPI:
                 while True:
                     d = await _aio.wait_for(reader.read(8192), timeout=3.0)
                     if not d: break
-                    g = _get_master_gain()
-                    if abs(g - 1.0) > 1e-4 and len(d) >= 2:
+                    target_g = _get_master_gain()
+                    _smooth_g += (target_g - _smooth_g) * 0.25
+                    g = _smooth_g
+                    if (abs(g - 1.0) > 1e-4 or "tanh(" in d) and len(d) >= 2:
                         n = (len(d) // 2) * 2
                         samples = _struct.unpack("<" + "h" * (n // 2), d[:n])
-                        scaled = [max(-32768, min(32767, int(x * g))) for x in samples]
+                        scaled = [int(max(-32768, min(32767, _stream_math.tanh((x * g) / 28000.0) * 28000.0))) for x in samples]
                         d = _struct.pack("<" + "h" * len(scaled), *scaled) + d[n:]
                     yield d
             except Exception:
@@ -1270,8 +1274,8 @@ def create_app(runner) -> FastAPI:
                                     _pcmd = {"cmd": "set_param", "slot_id": str(sid), "param_id": str(_k), "value": float(_v)}
                                     sock.sendto(_ujson.dumps(_pcmd).encode("utf-8"), ("127.0.0.1", 18765))
                                     _t.sleep(0.01)
-                    except Exception:
-                        pass
+                    except Exception as _pexc:
+                        udp_err = f"preset_push_err:{_pexc}"
                 mix_cmd = {
                     "cmd": "set_mixer",
                     "slot_id": str(sid),
@@ -1337,3 +1341,20 @@ def create_app(runner) -> FastAPI:
 
 
     return app
+
+# SYNAPS_FREERUN_CATALOG_V1
+import re as _freerun_re
+_NON_FREERUN_CATS = {"drum", "percussion", "fx", "effect", "delay", "texture", "pattern"}
+_NON_FREERUN_NAME = _freerun_re.compile(
+    r"(?:^chain_|_engine$|daisysp_(?:analog_bd|analog_sd|hihat|synth_bd|synth_sd)|"
+    r"deep_(?:kick|snare|perc|hat)|mi_grids|mi_peaks|mi_warps|peaks_(?:fm_)?drum|tape_dub_echo|tape_echo|cloud_reverb|stereo_delay)",
+    _freerun_re.I,
+)
+def _is_freerun_bundle_name(name: str, cat: str = "") -> bool:
+    base = str(name or "").replace(".synapsdsp", "").lower()
+    c = str(cat or "").lower()
+    if c in _NON_FREERUN_CATS:
+        return False
+    if _NON_FREERUN_NAME.search(base):
+        return False
+    return True

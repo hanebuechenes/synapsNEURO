@@ -1005,7 +1005,7 @@
       <div class="grp">
         <select id="mode">
           <option value="autonomous">autonomous</option>
-          <option value="semi_autonomous">semi_autonomous</option>
+          <option value="semi_[a-z0-9_]+">semi_[a-z0-9_]+</option>
           <option value="manual_override">manual_override</option>
         </select>
         <button id="btn-run-mode" type="button" onclick="toggleRunMode()">LIVE · BATCH PAUSED</button>
@@ -1068,7 +1068,7 @@
         <button type="button" onclick="postSlot({slot_id:'s0',brain_lock:true})">LOCK s0</button>
         <button type="button" onclick="postSlot({slot_id:'s0',brain_lock:false})">UNLOCK s0</button>
         <button type="button" onclick="ctrl({type:'brain_control',mode:'manual_override'})">MANUAL</button>
-        <button type="button" onclick="ctrl({type:'brain_control',mode:'semi_autonomous'})">SEMI</button>
+        <button type="button" onclick="ctrl({type:'brain_control',mode:'semi_[a-z0-9_]+'})">SEMI</button>
       </div>
       <div class="rack-grid">
         <select id="rack-policy-sel" onchange="const el=document.getElementById('sw-policy-select');if(el){el.value=this.value;el.dispatchEvent(new Event('change',{bubbles:true}));}">
@@ -1368,7 +1368,7 @@ function ensureStripsOnce(slots) {
       openOverlay(`${sid} · ENGINE & FX`, `
         <div class="pills">
           <button class="${s.mute?"danger":"active"}" onclick="toggleMute('${sid}',${!s.mute})">${s.mute?"UNMUTE":"MUTE"}</button>
-          <select style="min-width:240px;" onchange="setEngine('${sid}',this.value)">${engs.map(e=>`<option value="${e}" ${s.bundle===e?"selected":""}>${e.replace(".synapsdsp","")}</option>`).join("")}</select>
+          <select style="min-width:240px;" onchange="setEngine('${sid}',this.value)">${/* SYNAPS_FREERUN_DROPDOWN_V1 */engs.filter(e=>!/^(chain_|.*_engine$|daisysp_(analog_bd|analog_sd|hihat|synth_bd|synth_sd)|deep_(kick|snare|perc|hat)|mi_[a-z0-9_]+|peaks_(fm_)?drum|tape_dub_echo|tape_echo|cloud_reverb|stereo_delay)(\.synapsdsp)?$/i.test(String(e||''))).map(e=>`<option value="${e}" ${s.bundle===e?"selected":""}>${e.replace(".synapsdsp","")}</option>`).join("")}</select>
           <button onclick="refreshCatalog('${sid}')">SYNC (${catalog.all?.length||0})</button>
         </div>
         <div class="mono">FX CHAIN (${fxList.length})</div>
@@ -1816,7 +1816,7 @@ function ensureStripsOnce(slots) {
     "solaris.synapsdsp", "tectonic.synapsdsp", "mechanica.synapsdsp", "noise_texture.synapsdsp",
     "dark_pad_drone.synapsdsp", "spacedrone.synapsdsp"
   ];
-  const SWAP_BLOCKED_RE = /(?:^|\/)(?:chain_|daisysp_analog_bd|daisysp_analog_sd|daisysp_hihat|daisysp_synth_bd|daisysp_synth_sd|deep_kick|deep_snare|deep_hat|deep_perc|deep_sub|lorenz_sub|dub_kick_engine|dub_snare_engine|dub_hat_engine|dub_perc_engine|minimal_kick_engine|minimal_snare_engine|minimal_hat_engine|minimal_perc_engine|click_hat_engine|techno_drum|peaks_drum|peaks_fm_drum|mi_grids|mi_peaks|metal_perc|rydberg_click|chord_stab|dub_stab_chord|fm_blip|hypnotic_arp|kaskaden_impuls|mi_marbles|mi_warps|modal_rim_knock|pulse_seq|sub_arp_plucked)/i;
+  const SWAP_BLOCKED_RE = /(?:^|\/)(?:chain_|daisysp_analog_bd|daisysp_analog_sd|daisysp_hihat|daisysp_synth_bd|daisysp_synth_sd|deep_kick|deep_snare|deep_hat|deep_perc|deep_sub|lorenz_sub|dub_kick_engine|dub_snare_engine|dub_hat_engine|dub_perc_engine|minimal_kick_engine|minimal_snare_engine|minimal_hat_engine|minimal_perc_engine|click_hat_engine|techno_drum|peaks_drum|peaks_fm_drum|mi_[a-z0-9_]+)/i;
   const isSwapBlocked = (m) => !m || BANNED_BUNDLES.has(m) || SWAP_BLOCKED_RE.test(String(m));
   fetch("/api/neuro/catalog/all", { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : null))
@@ -3453,16 +3453,32 @@ function ensureStripsOnce(slots) {
     if (lbl) lbl.textContent = g.toFixed(2);
     return sendPatch({ gain: g });
   };
-  window.vmSetPreset = (name) => {
+  window.vmSetPreset = async (name) => {
+    if (!name) return;
     const map = {
       init: { gain: 0.5, fx_chain: [] },
       deep_sub: { gain: 0.65, fx_chain: ["chain_filter", "sub_pump_duck"] },
       dub_space: { gain: 0.55, fx_chain: ["cloud_reverb"] },
       acid_drive: { gain: 0.72, fx_chain: ["chain_saturator", "chain_filter"] }
     };
-    if (!map[name]) return;
+    if (map[name]) {
+      const cfg = map[name];
+      state.preset = name;
+      const fader = document.getElementById("vm-s0-fader");
+      const lbl = document.getElementById("vm-s0-gain-lbl");
+      if (fader) fader.value = cfg.gain;
+      if (lbl) lbl.textContent = Number(cfg.gain).toFixed(2);
+      await postSlot({ slots: { s0: { gain: cfg.gain, fx_chain: cfg.fx_chain } } });
+      return;
+    }
     state.preset = name;
-    return sendPatch(map[name]);
+    try {
+      await fetch("/api/neuro/s0/preset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name })
+      });
+    } catch (_) {}
   };
   window.vmToggleMasterMute = async () => {
     holdUntil = Date.now() + 1800;
@@ -3599,12 +3615,20 @@ function ensureStripsOnce(slots) {
 })();
 </script>
 <script id="synaps-cymatics-manifest-fix">
+window.__isActiveS0Manifest = window.__isActiveS0Manifest || function(url) {
+  const m = String(url || "").match(/\/api\/neuro\/manifest\/([^/?#]+)/);
+  if (!m) return false;
+  const req = decodeURIComponent(m[1]).replace(/\.synapsdsp$/, "");
+  const sel = document.getElementById("vm-s0-bundle");
+  const cur = sel && sel.value ? sel.value.replace(/\.synapsdsp$/, "") : "";
+  return !cur || req === cur;
+};
 (() => {
   const origFetch = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const res = await origFetch(input, init);
     const url = typeof input === "string" ? input : (input && input.url) || "";
-    if (url.includes("/api/neuro/manifest/") && res.ok) {
+    if (url.includes("/api/neuro/manifest/") && res.ok && window.__isActiveS0Manifest(url)) {
       const clone = res.clone();
       clone.json().then(d => {
         const man = d.manifest || {};
@@ -3715,7 +3739,7 @@ function ensureStripsOnce(slots) {
   window.fetch = async (input, init) => {
     const res = await origFetch(input, init);
     const url = typeof input === "string" ? input : (input && input.url) || "";
-    if (url.includes("/api/neuro/manifest/") && res.ok) {
+    if (url.includes("/api/neuro/manifest/") && res.ok && window.__isActiveS0Manifest(url)) {
       const m = url.match(/\/api\/neuro\/manifest\/([^/?#]+)/);
       const b = m ? decodeURIComponent(m[1]) : "";
       res.clone().json().then(d => applyManifestData(b, d)).catch(() => {});
@@ -3736,6 +3760,67 @@ function ensureStripsOnce(slots) {
 
   pollSlotBundle();
   /* disabled duplicate pollSlotBundle */
+})();
+</script>
+<script id="synaps-bundle-preset-sync-js">
+/* synaps-bundle-preset-sync-v1 */
+(() => {
+  window.__synapsBundleGen = window.__synapsBundleGen || 0;
+  const origSetBundle = window.vmSetBundle;
+
+  function normBundle(b) {
+    return String(b || "").trim().replace(/\.synapsdsp$/, "");
+  }
+
+  function setLoadingState(bundle) {
+    const presetSel = document.getElementById("vm-s0-preset");
+    const box = document.getElementById("vm-s0-params");
+    if (presetSel) {
+      presetSel.dataset.bundle = normBundle(bundle);
+      presetSel.innerHTML = '<option value="">loading presets…</option>';
+    }
+    if (box) {
+      box.dataset.bundle = normBundle(bundle);
+      box.innerHTML = "";
+    }
+  }
+
+  window.vmSetBundle = async function(val) {
+    const clean = normBundle(val);
+    const gen = ++window.__synapsBundleGen;
+    setLoadingState(clean);
+    if (typeof origSetBundle === "function") {
+      try { await origSetBundle(val); } catch (_) {}
+    }
+    if (!clean) return;
+    try {
+      const r = await fetch(`/api/neuro/manifest/${encodeURIComponent(clean)}`, { cache: "no-store" });
+      if (!r.ok || gen !== window.__synapsBundleGen) return;
+      const d = await r.json();
+      if (gen !== window.__synapsBundleGen) return;
+      const man = d.manifest || d || {};
+      const presetsRaw = d.presets || man.presets || {};
+      const names = Array.isArray(presetsRaw)
+        ? presetsRaw.map(x => typeof x === "string" ? x : (x.name || x.id || "")).filter(Boolean)
+        : Object.keys(presetsRaw || {});
+      const presetSel = document.getElementById("vm-s0-preset");
+      if (presetSel) {
+        if (names.length) {
+          presetSel.innerHTML = names.map(n => `<option value="${n}">${n}</option>`).join("");
+        } else {
+          presetSel.innerHTML = '<option value="init">preset: init</option>';
+        }
+        presetSel.dataset.bundle = clean;
+      }
+    } catch (_) {}
+  };
+
+  document.addEventListener("change", (ev) => {
+    const t = ev.target;
+    if (t && t.id === "vm-s0-bundle") {
+      window.vmSetBundle(t.value);
+    }
+  }, true);
 })();
 </script>
 <script id="synaps-preset-faders-js">
@@ -3794,7 +3879,7 @@ function ensureStripsOnce(slots) {
   window.fetch = async (input, init) => {
     const res = await origFetch(input, init);
     const url = typeof input === "string" ? input : (input && input.url) || "";
-    if (url.includes("/api/neuro/manifest/") && res.ok) {
+    if (url.includes("/api/neuro/manifest/") && res.ok && window.__isActiveS0Manifest(url)) {
       const m = url.match(/\/api\/neuro\/manifest\/([^/?#]+)/);
       activeBundle = m ? decodeURIComponent(m[1]) : activeBundle;
       res.clone().json().then(d => {
@@ -3854,6 +3939,72 @@ function ensureStripsOnce(slots) {
     sel.addEventListener("change", () => applyPreset(sel.value));
   }
 
+
+  /* synaps-s0-param-live-bind-v1 */
+  (() => {
+    const timers = new WeakMap();
+    let cachedParams = [];
+
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const res = await origFetch(input, init);
+      const url = typeof input === "string" ? input : (input && input.url) || "";
+      if (url.includes("/api/neuro/manifest/") && res.ok) {
+        res.clone().json().then((d) => {
+          const params = d?.manifest?.params || d?.params || [];
+          if (Array.isArray(params) && params.length) cachedParams = params;
+        }).catch(() => {});
+      }
+      return res;
+    };
+
+    function resolveParamId(inp) {
+      if (inp.dataset.paramId) return inp.dataset.paramId;
+      const box = inp.closest("#vm-s0-params");
+      const ranges = box ? [...box.querySelectorAll("input[type='range']")] : [];
+      const idx = ranges.indexOf(inp);
+      if (idx >= 0 && cachedParams[idx]?.id) return String(cachedParams[idx].id);
+      const row = inp.closest(".vm-p-row");
+      const lbl = row?.querySelector("span,label")?.textContent || "";
+      const norm = lbl.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      return norm || (idx >= 0 ? String(idx) : "");
+    }
+
+    function pushParam(inp) {
+      const pid = resolveParamId(inp);
+      const val = Number(inp.value);
+      if (!pid || !Number.isFinite(val)) return;
+      fetch("/api/neuro/s0/param", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ param_id: pid, value: val })
+      }).catch(() => {});
+    }
+
+    function schedulePush(inp) {
+      const prev = timers.get(inp);
+      if (prev) clearTimeout(prev);
+      timers.set(inp, setTimeout(() => pushParam(inp), 35));
+    }
+
+    document.addEventListener("input", (ev) => {
+      const inp = ev.target;
+      if (!(inp instanceof HTMLInputElement) || inp.type !== "range") return;
+      if (!inp.closest("#vm-s0-params")) return;
+      updateTrackFill(inp);
+      const row = inp.closest(".vm-p-row");
+      const b = row?.querySelector("b");
+      if (b) b.textContent = formatVal(inp.value, inp.step) + (inp.dataset.unit || "");
+      schedulePush(inp);
+    }, true);
+
+    document.addEventListener("change", (ev) => {
+      const inp = ev.target;
+      if (!(inp instanceof HTMLInputElement) || inp.type !== "range") return;
+      if (!inp.closest("#vm-s0-params")) return;
+      pushParam(inp);
+    }, true);
+  })();
   bindPresetSelect();
   refreshAllFaders();
   setInterval(() => {
@@ -4824,5 +4975,269 @@ function ensureStripsOnce(slots) {
   }, 1500);
 })();
 </script>
+<script id="synaps-vm-param-stubs">
+/* synaps-vm-param-stubs-v1 */
+window.vmPreviewParam = window.vmPreviewParam || function () {};
+window.vmCommitParam = window.vmCommitParam || function () {};
+</script>
+
+<script>
+/* SYNAPS_FREERUN_SELECT_PRUNE_V2 */
+(function(){
+  const FALLBACK_BLOCKED = /(?:^|\/)(?:chain_|daisysp_analog_bd|daisysp_analog_sd|daisysp_hihat|daisysp_synth_bd|daisysp_synth_sd|deep_kick|deep_snare|deep_hat|deep_perc|deep_sub|lorenz_sub|dub_kick_engine|dub_snare_engine|dub_hat_engine|dub_perc_engine|minimal_kick_engine|minimal_snare_engine|minimal_hat_engine|minimal_perc_engine|click_hat_engine|techno_drum|peaks_drum|peaks_fm_drum|mi_[a-z0-9_]+)/i;
+  const blockedRe = (typeof SWAP_BLOCKED_RE !== "undefined" && SWAP_BLOCKED_RE instanceof RegExp)
+    ? SWAP_BLOCKED_RE
+    : FALLBACK_BLOCKED;
+
+  function isBlocked(val) {
+    const s = String(val || "").trim();
+    if (!s) return false;
+    return blockedRe.test(s);
+  }
+
+  function pruneAllSelects() {
+    document.querySelectorAll("select").forEach(sel => {
+      if (sel.id === "fx-slot-sel" || sel.id === "fx-mod-sel" || sel.id === "mode" || sel.id === "rack-policy-sel" || /fx/i.test(sel.id || "")) return;
+      const orig = Array.from(sel.options);
+      const hasBundleOpts = orig.some(o => (o.value || "").includes(".synapsdsp") || isBlocked(o.value || o.textContent));
+      if (!hasBundleOpts) return;
+
+      const curVal = sel.value;
+      for (const o of orig) {
+        const key = (o.value || o.textContent || "").trim();
+        if ((isBlocked(key) || /(?:^|\/)mi_[a-z0-9_]+(?:\.synapsdsp)?$/i.test(key)) && key !== curVal) {
+          o.remove();
+        }
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", pruneAllSelects, { once: true });
+  } else {
+    pruneAllSelects();
+  }
+
+  const obs = new MutationObserver(() => pruneAllSelects());
+  const startObs = () => {
+    if (document.body) {
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+  };
+  if (document.body) startObs();
+  else document.addEventListener("DOMContentLoaded", startObs, { once: true });
+})();
+</script>
+
+
+<script>
+/* SYNAPS_RESTORE_FX_MOD_SEL_V1 */
+(function(){
+  const FX = [
+    "chain_filter.synapsdsp",
+    "chain_saturator.synapsdsp",
+    "chain_comp.synapsdsp",
+    "chain_chorus.synapsdsp",
+    "chain_delay.synapsdsp",
+    "chain_phaser.synapsdsp",
+    "chain_reverb.synapsdsp",
+    "chain_bitcrusher.synapsdsp"
+  ];
+  function ensureFx() {
+    const sel = document.getElementById("fx-mod-sel");
+    if (!sel) return;
+    const existing = new Set(Array.from(sel.options).map(o => o.value));
+    for (const v of FX) {
+      if (!existing.has(v)) {
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = v;
+        sel.appendChild(opt);
+      }
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", ensureFx, { once: true });
+  } else {
+    ensureFx();
+  }
+})();
+</script>
+
+<!-- SYNAPS_PARAM_SYNC_START -->
+<script id="synaps-vm-s0-param-sync-js">
+(() => {
+  const FALLBACK_META = [
+    { key: "base_hz",        label: "Base Hz",        unit: "Hz", min: 20,   max: 1200, step: 1,    def: 72 },
+    { key: "rate",           label: "Rate",           unit: "",   min: 0,    max: 1,    step: 0.01, def: 0.22 },
+    { key: "timbre",         label: "Timbre",         unit: "",   min: 0,    max: 1,    step: 0.01, def: 0.45 },
+    { key: "space",          label: "Space",          unit: "",   min: 0,    max: 1,    step: 0.01, def: 0.78 },
+    { key: "level",          label: "Level",          unit: "",   min: 0,    max: 1,    step: 0.01, def: 0.75 },
+    { key: "mode",           label: "Mode",           unit: "",   min: 0,    max: 5,    step: 1,    def: 0 },
+    { key: "morph",          label: "Stereo Morph",   unit: "",   min: 0,    max: 1,    step: 0.01, def: 0.72 },
+    { key: "hydro_density",  label: "Density",        unit: "",   min: 0,    max: 1,    step: 0.01, def: 0.48 },
+  ];
+
+  const manifestCache = new Map();
+  let lastSignature = "";
+
+  function activeModuleStem() {
+    const selects = Array.from(document.querySelectorAll("select"));
+    for (const sel of selects) {
+      if (sel.closest("#vm-s0-params") || sel.id.includes("mod") || sel.id.includes("slot")) {
+        const v = (sel.value || "").replace(/\.synapsdsp$/, "").trim();
+        if (v && !["auto", "fallback_guard", "bundle.synapsdsp"].includes(v)) return v;
+      }
+    }
+    const txt = (document.body.innerText || "");
+    const m = txt.match(/\b(water_[a-z0-9_]+)\b/i);
+    return m ? m[1] : "water_hydro";
+  }
+
+  function activePresetName() {
+    const sels = Array.from(document.querySelectorAll("select"));
+    for (const sel of sels) {
+      if (sel.id.toLowerCase().includes("preset") || sel.className.toLowerCase().includes("preset")) {
+        if (sel.value) return sel.value;
+      }
+    }
+    return "";
+  }
+
+  async function loadManifest(stem) {
+    if (manifestCache.has(stem)) return manifestCache.get(stem);
+    try {
+      const r = await fetch(`/api/neuro/manifest/${encodeURIComponent(stem)}`, { cache: "no-store" });
+      if (!r.ok) return null;
+      const d = await r.json();
+      manifestCache.set(stem, d);
+      return d;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function normalizeMeta(manifest) {
+    const rawParams = manifest?.manifest?.params || manifest?.params;
+    if (!Array.isArray(rawParams) || !rawParams.length) return FALLBACK_META;
+    return rawParams.slice(0, 8).map((p, idx) => {
+      if (typeof p === "string") {
+        const fb = FALLBACK_META[idx] || { min: 0, max: 1, step: 0.01, unit: "", def: 0 };
+        return {
+          key: p,
+          label: p.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+          unit: fb.unit,
+          min: fb.min,
+          max: fb.max,
+          step: fb.step,
+          def: fb.def,
+        };
+      }
+      return {
+        key: p.key || p.name || `p${idx}`,
+        label: p.label || p.name || `p${idx}`,
+        unit: p.unit || "",
+        min: Number.isFinite(Number(p.min)) ? Number(p.min) : 0,
+        max: Number.isFinite(Number(p.max)) ? Number(p.max) : 1,
+        step: Number.isFinite(Number(p.step)) ? Number(p.step) : 0.01,
+        def: Number.isFinite(Number(p.default)) ? Number(p.default) : 0,
+      };
+    });
+  }
+
+  function fmtNum(v, step) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "0";
+    if (Number(step) >= 1) return String(Math.round(n));
+    return n.toFixed(2);
+  }
+
+  function syncTrackPct(inp) {
+    const min = Number(inp.min ?? 0);
+    const max = Number(inp.max ?? 1);
+    const val = Number(inp.value ?? 0);
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    inp.style.setProperty("--pct", `${pct.toFixed(1)}%`);
+  }
+
+  function pushParam(key, val) {
+    fetch("/api/neuro/s0/param", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ param_id: key, value: Number(val) }),
+    }).catch(() => {});
+  }
+
+  async function syncPanel() {
+    const host = document.getElementById("vm-s0-params");
+    if (!host) return;
+
+    const stem = activeModuleStem();
+    const presetName = activePresetName();
+    const data = await loadManifest(stem);
+    const meta = normalizeMeta(data);
+    const presetObj = (data?.presets && presetName && data.presets[presetName]?.params)
+      ? data.presets[presetName].params
+      : (data?.presets ? Object.values(data.presets)[0]?.params : null) || {};
+
+    const rows = Array.from(host.querySelectorAll(".vm-p-row"));
+    if (!rows.length) return;
+
+    const sig = `${stem}|${presetName}|${JSON.stringify(presetObj)}`;
+    const presetChanged = sig !== lastSignature;
+
+    rows.forEach((row, idx) => {
+      const m = meta[idx] || FALLBACK_META[idx];
+      if (!m) return;
+      const inp = row.querySelector('input[type="range"]');
+      const lbl = row.querySelector("span, label");
+      const valEl = row.querySelector("b");
+      if (!inp) return;
+
+      inp.min = String(m.min);
+      inp.max = String(m.max);
+      inp.step = String(m.step);
+      inp.dataset.paramId = m.key;
+      inp.dataset.unit = m.unit;
+
+      if (lbl) lbl.textContent = m.label;
+
+      const userDragging = document.activeElement === inp;
+      if (!userDragging) {
+        const current = Number(inp.value);
+        const presetVal = Object.prototype.hasOwnProperty.call(presetObj, m.key)
+          ? Number(presetObj[m.key])
+          : undefined;
+        if (presetChanged && Number.isFinite(presetVal)) {
+          inp.value = String(presetVal);
+        } else if (!Number.isFinite(current) || (current === 0 && Number(m.def) !== 0 && !inp.dataset.touched)) {
+          inp.value = String(Number.isFinite(presetVal) ? presetVal : m.def);
+        }
+      }
+
+      syncTrackPct(inp);
+      if (valEl) {
+        valEl.textContent = fmtNum(inp.value, m.step) + (m.unit ? ` ${m.unit}` : "");
+      }
+
+      if (!inp.dataset.syncBound) {
+        inp.dataset.syncBound = "1";
+        inp.addEventListener("input", () => {
+          inp.dataset.touched = "1";
+          syncTrackPct(inp);
+          if (valEl) valEl.textContent = fmtNum(inp.value, inp.step) + (inp.dataset.unit ? ` ${inp.dataset.unit}` : "");
+          pushParam(inp.dataset.paramId, inp.value);
+        });
+      }
+    });
+
+    lastSignature = sig;
+  }
+
+  syncPanel();
+  setInterval(syncPanel, 1500);
+})();
+</script>
+<!-- SYNAPS_PARAM_SYNC_END -->
 </body>
 </html>

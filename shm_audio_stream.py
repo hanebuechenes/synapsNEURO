@@ -5,11 +5,25 @@ import threading
 import time
 
 HOST, PORT = "0.0.0.0", 8097
-SHM_PATH = "/dev/shm/synaps_neuro_pcm"
+SHM_PATH = "/dev/shm/synaps_neuro_pcm_v2"
 CHUNK = 2048
 STREAM_GAIN = 1.0
 
-HDR_U = struct.Struct("<QIII")
+HDR_U = struct.Struct("<QQIIII")
+
+SEQ_U = struct.Struct("<Q")
+
+def read_v2_seqlock(mv, retries=8):
+    for _ in range(retries):
+        s0, w0, sr0, ch0, cap0, _ = HDR_U.unpack_from(mv, 0)
+        if (s0 & 1) != 0:
+            continue
+        s1 = SEQ_U.unpack_from(mv, 0)[0]
+        if s0 == s1 and (s1 & 1) == 0:
+            return s1, w0, sr0, ch0, cap0, True
+    s1, w1, sr1, ch1, cap1, _ = HDR_U.unpack_from(mv, 0)
+    return s1, w1, sr1, ch1, cap1, False
+
 Q_U = struct.Struct("<Q")
 FF_U = struct.Struct("<ff")
 HH_P = struct.Struct("<hh")
@@ -40,11 +54,11 @@ def handle_client(conn: socket.socket, addr) -> None:
             b"Connection: close\r\n\r\n"
         )
 
-        w, sr, ch, cap = HDR_U.unpack_from(MV, 0)
+        seq, w, sr, ch, cap, _ = HDR_U.unpack_from(MV, 0)
         sr = sr or 48000
         ch = ch or 2
         frame_bytes = ch * 4
-        data_offset = 24 if (MM_SIZE - 24) >= 48000 * 8 else max(0, MM_SIZE - 48000 * 8)
+        data_offset = 40
         max_frames = max(1, (MM_SIZE - data_offset) // frame_bytes)
         ring_cap = min(cap or max_frames, max_frames)
 
@@ -65,7 +79,7 @@ def handle_client(conn: socket.socket, addr) -> None:
 
         while True:
             loops += 1
-            w = Q_U.unpack_from(MV, 0)[0]
+            _, w, _, _, _, _ = read_v2_seqlock(MV)
             if w < cursor or (w - cursor) > ring_cap:
                 resyncs += 1
                 aligned = max(0, w - target_lag)

@@ -96,6 +96,76 @@ def send_udp_probe(host: str, port: int, slot_id: str, bundle_path: str) -> bool
 
 OUTBOX_JSONL = NEURO_DIR / "storage" / "telemetry_outbox.jsonl"
 
+import hashlib
+import uuid
+import os
+
+RESULTS_DIR = Path(os.environ.get("SYNAPS_DSP_RESULTS_DIR", "/opt/synapsDSP/storage/results"))
+JOBS_DIR = Path(os.environ.get("SYNAPS_DSP_JOBS_DIR", "/opt/synapsNEURO/storage/jobs"))
+
+def _bundle_sha256(bundle_key: str) -> str:
+    bdir = MODULES_DIR / f"{bundle_key}.synapsdsp"
+    if not bdir.exists():
+        return ""
+    h = hashlib.sha256()
+    for fp in sorted(bdir.rglob("*")):
+        if fp.is_file() and fp.suffix in {".so", ".json", ".toml", ".yaml"}:
+            h.update(fp.name.encode("utf-8"))
+            h.update(fp.read_bytes())
+    return h.hexdigest()[:16]
+
+def _load_job_result(results_dir: Path, job_id: str) -> dict[str, Any] | None:
+    fp = results_dir / f"res_{job_id}.json"
+    if not fp.exists():
+        return None
+    try:
+        data = json.loads(fp.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+def _score_result(res: dict[str, Any] | None) -> tuple[str, float, str | None]:
+    if not res:
+        return ("probe_only", 0.0, None)
+    status = str(res.get("status") or "unknown")
+    m = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
+    nan_inf = int(m.get("nan_inf_count") or 0)
+    clip = float(m.get("clip_ratio") or 0.0)
+    dc = abs(float(m.get("dc_offset") or 0.0))
+    if status != "ok" or nan_inf > 0 or clip > 0.01 or dc > 0.15:
+        reason = res.get("quarantine_reason") or f"status={status},nan={nan_inf},clip={clip:.4f},dc={dc:.3f}"
+        return ("quarantined", 0.0, str(reason))
+
+    bundle_name = str(res.get("bundle") or res.get("bundle_key") or "").lower()
+    if any(k in bundle_name for k in ("kick", "snare", "perc", "hat", "click", "rim", "drum")):
+        rms_target, rms_span = 0.09, 0.09
+        crest_lo, crest_hi, crest_span = 11.0, 22.0, 12.0
+        w_rms, w_crest = 0.45, 0.55
+    elif "solaris" in bundle_name:
+        rms_target, rms_span = 0.125, 0.125
+        crest_lo, crest_hi, crest_span = 8.0, 14.0, 10.0
+        w_rms, w_crest = 0.6, 0.4
+    elif any(k in bundle_name for k in ("wurmloch", "drone", "pad", "space", "ocean", "ambient", "sub_harmonic")):
+        rms_target, rms_span = 0.06, 0.07
+        crest_lo, crest_hi, crest_span = 6.0, 18.0, 12.0
+        w_rms, w_crest = 0.5, 0.5
+    else:
+        rms_target, rms_span = 0.125, 0.125
+        crest_lo, crest_hi, crest_span = 8.0, 14.0, 10.0
+        w_rms, w_crest = 0.6, 0.4
+
+    rms = float(m.get("rms") or 0.0)
+    crest = float(m.get("crest_db") or 0.0)
+    rms_score = max(0.0, 1.0 - abs(rms - rms_target) / max(rms_span, 1e-6))
+    if crest_lo <= crest <= crest_hi:
+        crest_score = 1.0
+    else:
+        dist = min(abs(crest - crest_lo), abs(crest - crest_hi))
+        crest_score = max(0.0, 1.0 - dist / max(crest_span, 1e-6))
+    score = round(max(0.0, min(1.0, w_rms * rms_score + w_crest * crest_score)), 4)
+    return ("ok", score, None)
+
+
 def append_outbox(source_host: str, items: list[dict[str, Any]], last_err: str) -> dict[str, Any]:
     OUTBOX_JSONL.parent.mkdir(parents=True, exist_ok=True)
     record = {
@@ -142,6 +212,29 @@ def post_telemetry_batch(endpoints: list[str], source_host: str, items: list[dic
     return append_outbox(source_host, items, last_err)
 
 
+
+def build_job_request(key: str, mode: str = "module_test", seed: int = 1337, timeout_ms: int = 5000) -> dict[str, Any]:
+    job_id = f"{int(time.time())}_{key}_{uuid.uuid4().hex[:8]}"
+    return {
+        "job_id": job_id,
+        "mode": mode,
+        "seed": seed,
+        "bundle": f"{key}.synapsdsp",
+        "bundle_sha256": _bundle_sha256(key),
+        "params": {},
+        "fx_chain": [],
+        "timeout_ms": timeout_ms,
+    }
+
+
+def write_job_request(jobs_dir: Path, req: dict[str, Any]) -> Path:
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    target = jobs_dir / f"req_{req['job_id']}.json"
+    tmp = jobs_dir / f".req_{req['job_id']}.json.tmp"
+    tmp.write_text(json.dumps(req, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, target)
+    return target
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="synapsNEURO Active-Module Sweep Runner")
     parser.add_argument("--dry-run", action="store_true", help="Kein POST an synapsBrain senden")
@@ -149,6 +242,10 @@ def main() -> int:
     parser.add_argument("--udp-host", default="127.0.0.1")
     parser.add_argument("--udp-port", type=int, default=0, help="Optionaler UDP-Load-Bundle-Probe-Port (0 = aus)")
     parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--mode", default="module_test", choices=["module_test", "patch_gen", "autolearn"])
+    parser.add_argument("--seed", type=int, default=1337)
+    parser.add_argument("--results-dir", default=str(RESULTS_DIR))
+    parser.add_argument("--write-jobs", action="store_true", help="req_<job_id>.json unter JOBS_DIR ablegen")
     args = parser.parse_args()
 
     banned = load_policy_banned()
@@ -160,6 +257,9 @@ def main() -> int:
     results: list[dict[str, Any]] = []
     skipped_banned: list[str] = []
 
+    results_dir = Path(args.results_dir)
+    quarantined_count = 0
+    correlated_count = 0
     for idx, key in enumerate(keys):
         if key in banned:
             skipped_banned.append(key)

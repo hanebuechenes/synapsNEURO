@@ -403,6 +403,19 @@ public:
             } else if (c.cmd == "set_param" && !c.slot_id.empty() && !c.param_id.empty() && c.has_value) {
                 set_param_target(c.slot_id, c.param_id, c.value, true);
             } else if (c.cmd == "load_bundle" && !c.slot_id.empty() && !c.bundle.empty()) {
+                /* SYNAPS_LOAD_BUNDLE_DEBOUNCE_V1 */
+                static std::unordered_map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>> last_loads;
+                const auto now = std::chrono::steady_clock::now();
+                const std::string key_bundle = c.bundle;
+                auto it = last_loads.find(c.slot_id);
+                if (it != last_loads.end() && it->second.first == key_bundle) {
+                    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - it->second.second).count();
+                    if (ms < 1500) {
+                        continue;
+                    }
+                }
+                last_loads[c.slot_id] = {key_bundle, now};
+
                 fs::path p = fs::path(c.bundle).is_absolute() ? fs::path(c.bundle) : (mod_root / c.bundle);
                 std::cerr << "[renderer] cmd load_bundle slot=" << c.slot_id
                           << " mod_root=" << mod_root << " p=" << p
@@ -440,7 +453,7 @@ public:
                     float clamped = std::max(p.info.min_val, std::min(p.info.max_val, value));
                     if (from_brain) {
                         p.ghost = clamped;
-                        if (mode_ == "autopilot" && !p.locked) {
+                        if ((mode_ == "autopilot" || mode_ == "autonomous" || mode_ == "manual_override") && !p.locked) {
                             p.target = clamped;
                         } else if (mode_ == "semi_autonomous" && !p.locked) {
                             p.target = 0.7f * p.target + 0.3f * clamped;
@@ -555,9 +568,11 @@ public:
                 float range = std::max(1e-6f, p.info.max_val - p.info.min_val);
                 float delta = (p.target - p.current) / range;
                 float step = std::max(-max_slew, std::min(max_slew, delta)) * range;
-                p.current += step;
-                if (s.api && s.api->set_param && s.inst) {
-                    s.api->set_param(s.inst, p.info.index, p.current);
+                if (std::fabs(step) > 1e-6f) {
+                    p.current += step;
+                    if (s.api && s.api->set_param && s.inst) {
+                        s.api->set_param(s.inst, p.info.index, p.current);
+                    }
                 }
             }
         }
