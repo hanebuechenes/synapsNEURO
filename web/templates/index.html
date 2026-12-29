@@ -5279,12 +5279,13 @@ window.vmCommitParam = window.vmCommitParam || function () {};
   ];
 
   const manifestCache = new Map();
+  const metaCache = new Map();
   let lastSignature = "";
   /* SYNAPS_DYNAMIC_MANIFEST_SYNC_V1 */
   async function fetchBundleManifestMeta(bundleName) {
     const clean = String(bundleName || "").replace(/\.synapsdsp$/i, "").trim();
     if (!clean) return null;
-    if (manifestCache.has(clean)) return manifestCache.get(clean);
+    if (metaCache.has(clean)) return metaCache.get(clean);
     try {
       const res = await fetch(`/api/neuro/manifest/${encodeURIComponent(clean)}`, { cache: "no-store" });
       if (!res.ok) return null;
@@ -5301,7 +5302,7 @@ window.vmCommitParam = window.vmCommitParam || function () {};
         def: Number(pr.default ?? pr.min ?? 0),
       }));
       if (mapped.length) {
-        manifestCache.set(clean, mapped);
+        metaCache.set(clean, mapped);
         return mapped;
       }
     } catch (_) {}
@@ -5346,6 +5347,7 @@ window.vmCommitParam = window.vmCommitParam || function () {};
   }
 
   function normalizeMeta(manifest) {
+    if (Array.isArray(manifest) && manifest.length && manifest[0] && "key" in manifest[0]) return manifest;
     const rawParams = manifest?.manifest?.params || manifest?.params;
     if (!Array.isArray(rawParams) || !rawParams.length) return FALLBACK_META;
     return rawParams.slice(0, 8).map((p, idx) => {
