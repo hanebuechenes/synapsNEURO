@@ -5283,7 +5283,7 @@ window.vmCommitParam = window.vmCommitParam || function () {};
   let lastSignature = "";
   /* SYNAPS_DYNAMIC_MANIFEST_SYNC_V1 */
   async function fetchBundleManifestMeta(bundleName) {
-    const clean = String(bundleName || "").replace(/\.synapsdsp$/i, "").trim();
+    const clean = (window.__synapsNormBundleStem ? window.__synapsNormBundleStem(bundleName) : String(bundleName || "").split("/").pop().replace(/\.synapsdsp$/i, "").trim());
     if (!clean) return null;
     if (metaCache.has(clean)) return metaCache.get(clean);
     try {
@@ -6494,5 +6494,33 @@ const pollLeds = async () => {
 })();
 </script>
 /* /SYNAPS_S0_MANIFEST_OBSERVER_V1 */
+/* SYNAPS_MANIFEST_STEM_NORM_V1 */
+<script>
+(() => {
+  const normStem = (raw) => {
+    let s = String(raw || '').trim();
+    try { s = decodeURIComponent(s); } catch (_) {}
+    s = s.split('?')[0].split('#')[0];
+    if (s.includes('/')) s = s.split('/').pop();
+    s = s.replace(/\.synapsdsp$/i, '').trim();
+    return s;
+  };
+  window.__synapsNormBundleStem = normStem;
+  const origFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const isReq = typeof Request !== 'undefined' && input instanceof Request;
+    const rawUrl = isReq ? input.url : String(input || '');
+    const m = rawUrl.match(/(\/api\/neuro\/manifest\/)([^?#]+)/);
+    if (m) {
+      const clean = normStem(m[2]);
+      if (clean && encodeURIComponent(clean) !== m[2]) {
+        const fixedUrl = rawUrl.replace(m[0], m[1] + encodeURIComponent(clean));
+        input = isReq ? new Request(fixedUrl, input) : fixedUrl;
+      }
+    }
+    return origFetch(input, init);
+  };
+})();
+</script>
 </body>
 </html>
