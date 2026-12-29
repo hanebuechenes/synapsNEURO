@@ -1384,29 +1384,6 @@ def create_app(runner) -> FastAPI:
         tmp.write_text(json.dumps(cur, indent=2, sort_keys=True), encoding="utf-8")
         _os.replace(tmp, st_path)
     # /SYNAPS_S0_AUTON_BUNDLE_SYNC_V1
-    # SYNAPS_S0_AUTON_OWNERSHIP_V1
-    def _read_s0_locks_file() -> list[str]:
-        lp = Path("/opt/synapsNEURO/.slot_locks.json")
-        if not lp.is_file():
-            return []
-        try:
-            d = json.loads(lp.read_text(encoding="utf-8"))
-            if isinstance(d, dict) and isinstance(d.get("locked_params"), list):
-                return sorted({str(x) for x in d["locked_params"] if x})
-        except Exception:
-            pass
-        return []
-
-    def _write_s0_locks_file(keys: list[str]) -> list[str]:
-        import os as _os, time as _time
-        lp = Path("/opt/synapsNEURO/.slot_locks.json")
-        clean = sorted({str(x) for x in (keys or []) if x})
-        payload = {"locked_params": clean, "updated_at": int(_time.time())}
-        tmp = lp.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-        _os.replace(tmp, lp)
-        return clean
-
     @app.get("/api/s0-auton/status")
     def s0_auton_status() -> dict:
         import time as _time
@@ -1414,16 +1391,66 @@ def create_app(runner) -> FastAPI:
         cur = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {
             "enabled": True, "depth": 0.65, "episode_id": 0, "last_reward": 0.0, "params": {}
         }
-        file_locks = _read_s0_locks_file()
+        if not isinstance(cur, dict):
+            cur = {"enabled": True, "depth": 0.65, "episode_id": 0, "last_reward": 0.0, "params": {}}
+        lp = Path("/opt/synapsNEURO/.slot_locks.json")
+        file_locks = []
+        if lp.is_file():
+            try:
+                ld = json.loads(lp.read_text(encoding="utf-8"))
+                if isinstance(ld, dict) and isinstance(ld.get("locked_params"), list):
+                    file_locks = [str(x) for x in ld["locked_params"] if x]
+            except Exception:
+                file_locks = []
         state_locks = cur.get("locked_params") if isinstance(cur.get("locked_params"), list) else []
         merged = sorted({str(x) for x in (file_locks + state_locks) if x})
         updated = float(cur.get("updated_at") or 0)
         age = max(0.0, _time.time() - updated) if updated > 0 else 999.0
         enabled = bool(cur.get("enabled", True))
+        m_keys = _safe_manifest_keys(str(cur.get("bundle") or "")) if "_safe_manifest_keys" in globals() or "_safe_manifest_keys" in locals() else []
         cur["locked_params"] = merged
         cur["locks_merged"] = merged
+        cur["manifest_keys"] = m_keys
+        def _read_manifest_keys_local(bpath_str: str) -> list[str]:
+            if not bpath_str:
+                return []
+            bp = Path(bpath_str)
+            cands = [
+                bp / "manifest.json" if bp.is_dir() else bp.with_suffix(".json"),
+                bp.parent / f"{bp.stem}.manifest.json",
+            ]
+            for c in cands:
+                if not c.is_file():
+                    continue
+                try:
+                    data = json.loads(c.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                for sec in ("params", "parameters", "defaults", "controls"):
+                    raw = data.get(sec)
+                    if isinstance(raw, dict) and raw:
+                        return [str(k) for k in raw.keys() if k]
+                    if isinstance(raw, list) and raw:
+                        keys = [
+                            str(it.get("id") or it.get("key") or it.get("name"))
+                            for it in raw
+                            if isinstance(it, dict) and (it.get("id") or it.get("key") or it.get("name"))
+                        ]
+                        if keys:
+                            return keys
+            return []
+        if not m_keys:
+            m_keys = _read_manifest_keys_local(str(cur.get("bundle") or ""))
+            cur["manifest_keys"] = m_keys
+        cur["active_param_count"] = len(m_keys) if m_keys else len(cur.get("params") or {})
+        if m_keys:
+            m_set = set(m_keys)
+            cur["locks_merged"] = [k for k in cur["locks_merged"] if k in m_set]
+            cur["locked_params"] = list(cur["locks_merged"])
         cur["state_age_sec"] = round(age, 2)
-        cur["owner"] = "autonomous" if (enabled and age < 8.0) else "manual"
+        cur["owner"] = "autonomous" if (enabled and age < 60.0) else "manual"
         return cur
 
     @app.post("/api/s0-auton/control")
@@ -1435,18 +1462,21 @@ def create_app(runner) -> FastAPI:
         cur = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
         if "enabled" in payload: cur["enabled"] = bool(payload["enabled"])
         if "depth" in payload: cur["depth"] = max(0.0, min(1.0, float(payload["depth"])))
-        if "locked_params" in payload and isinstance(payload["locked_params"], list):
-            merged = _write_s0_locks_file(payload["locked_params"])
-            cur["locked_params"] = merged
         if "bundle" in payload and isinstance(payload["bundle"], str):
             _sync_s0_auton_bundle(payload["bundle"])
             cur = json.loads(p.read_text(encoding="utf-8"))
+        if "locked_params" in payload and isinstance(payload["locked_params"], list):
+            clean_locks = sorted({str(x) for x in payload["locked_params"] if x})
+            cur["locked_params"] = clean_locks
+            lp = Path("/opt/synapsNEURO/.slot_locks.json")
+            ltmp = lp.with_suffix(".json.tmp")
+            ltmp.write_text(json.dumps({"locked_params": clean_locks, "updated_at": int(_time.time())}, indent=2, sort_keys=True), encoding="utf-8")
+            _os.replace(ltmp, lp)
         cur["updated_at"] = int(_time.time())
         tmp = p.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(cur, indent=2, sort_keys=True), encoding="utf-8")
         _os.replace(tmp, p)
-        return s0_auton_status()
-    # /SYNAPS_S0_AUTON_OWNERSHIP_V1
+        return cur
 
     return app
 

@@ -108,6 +108,8 @@ def _load_schema_locks() -> tuple[str, dict[str, set[str]]]:
 def sanitize_renderer_cmd(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return payload
+    if str(payload.get("param_id") or payload.get("param") or "") == "hydro_density":
+        return {"blocked_param": "hydro_density"}
     if str(payload.get("bundle") or "") in PERMANENT_BANNED_BUNDLES:
         return {"blocked_by_ban": True}
     mode, locks = _load_schema_locks()

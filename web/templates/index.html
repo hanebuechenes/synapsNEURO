@@ -1481,6 +1481,7 @@ async function refreshRunMode() {
     const r = await fetch("/api/neuro/mode", { cache: "no-store" });
     if (r.ok) {
       const d = await r.json();
+      resetAutonChipsOnBundleChange(d.bundle);
       if (d && d.ok) syncRunModeUi(d.active_mode, d.batch_paused);
     }
   } catch (_) {}
@@ -6243,7 +6244,7 @@ window.vmCommitParam = window.vmCommitParam || function () {};
     });
     const cnt = document.getElementById("led-lock-cnt");
     if (cnt) {
-      const total = chips.length || locksArr.length || 0;
+      const total = Number(window.__synapsActiveParamCount || chips.length || locksArr.length || 0);
       cnt.textContent = `${locksArr.length}/${total}`;
     }
     setLed("led-lock", locksArr.length > 0, "is-amber");
@@ -6291,7 +6292,21 @@ window.vmCommitParam = window.vmCommitParam || function () {};
     }, true);
   };
 
-  const pollLeds = async () => {
+  let lastAutonBundle = "";
+const resetAutonChipsOnBundleChange = (bundleStr) => {
+  const b = String(bundleStr || "");
+  if (!b || b === lastAutonBundle) return;
+  lastAutonBundle = b;
+  const box = document.getElementById("s0-auton-params");
+  if (box) {
+    box.dataset.sig = "";
+    box.dataset.bundle = b;
+  }
+  if (typeof window.__synapsResetAutonState === "function") {
+    window.__synapsResetAutonState(b);
+  }
+};
+const pollLeds = async () => {
     ensureBar();
     bindChipLockSync();
     try {
@@ -6327,5 +6342,99 @@ window.vmCommitParam = window.vmCommitParam || function () {};
 </script>
 /* /SYNAPS_HEADER_LEDS_V1 */
 
+/* SYNAPS_S0_MANIFEST_OBSERVER_V1 */
+<script>
+(() => {
+  const state = {
+    keys: [],
+    locks: [],
+    bundle: "",
+    observer: null,
+  };
+
+  const applyFilter = () => {
+    const box = document.getElementById("s0-auton-params");
+    if (!box) return;
+    const keys = Array.isArray(state.keys) ? state.keys.filter(Boolean) : [];
+    const chips = Array.from(box.querySelectorAll(".s0-chip[data-param], [data-param]"));
+    if (!keys.length) {
+      chips.forEach((el) => {
+        el.style.display = "";
+      });
+      return;
+    }
+    const allowed = new Set(keys);
+    const lockSet = new Set(Array.isArray(state.locks) ? state.locks : []);
+    let visibleCount = 0;
+    let lockedVisible = 0;
+
+    chips.forEach((el) => {
+      const k = (el.getAttribute("data-param") || "").trim();
+      if (!k) return;
+      const keep = allowed.has(k);
+      el.style.display = keep ? "" : "none";
+      if (keep) {
+        visibleCount += 1;
+        if (lockSet.has(k) || el.classList.contains("is-locked")) {
+          lockedVisible += 1;
+        }
+      }
+    });
+
+    const cnt = document.getElementById("led-lock-cnt");
+    if (cnt) {
+      const denom = keys.length || visibleCount || 0;
+      cnt.textContent = `${lockedVisible}/${denom}`;
+    }
+  };
+
+  const ensureObserver = () => {
+    const box = document.getElementById("s0-auton-params");
+    if (!box) return;
+    if (state.observer) {
+      state.observer.disconnect();
+    }
+    state.observer = new MutationObserver(() => {
+      applyFilter();
+    });
+    state.observer.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-param"] });
+    applyFilter();
+  };
+
+  const syncFromStatus = async () => {
+    try {
+      const r = await fetch("/api/s0-auton/status", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const mk = Array.isArray(d.manifest_keys) ? d.manifest_keys : [];
+      const locks = Array.isArray(d.locks_merged)
+        ? d.locks_merged
+        : (Array.isArray(d.locked_params) ? d.locked_params : []);
+      const bundle = String(d.bundle || "");
+      const changed = bundle !== state.bundle || JSON.stringify(mk) !== JSON.stringify(state.keys);
+      state.bundle = bundle;
+      state.keys = mk;
+      state.locks = locks;
+      window.__synapsManifestKeys = mk;
+      window.__synapsActiveParamCount = mk.length || Number(d.active_param_count || 0);
+      if (changed) {
+        const box = document.getElementById("s0-auton-params");
+        if (box) box.dataset.sig = "";
+      }
+      applyFilter();
+    } catch (_) {}
+  };
+
+  window.addEventListener("DOMContentLoaded", () => {
+    ensureObserver();
+    syncFromStatus();
+    setInterval(() => {
+      ensureObserver();
+      syncFromStatus();
+    }, 1500);
+  });
+})();
+</script>
+/* /SYNAPS_S0_MANIFEST_OBSERVER_V1 */
 </body>
 </html>

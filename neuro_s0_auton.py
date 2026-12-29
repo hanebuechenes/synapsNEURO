@@ -141,9 +141,93 @@ def read_locks() -> set[str]:
                 locks.add(str(k))
     return locks
 
+# SYNAPS_UDP_MANIFEST_FILTER_V1
+_MANIFEST_KEY_CACHE: dict[str, tuple[float, set[str]]] = {}
+
+def _active_manifest_keys_for_udp() -> set[str]:
+    bundle_path = ""
+    try:
+        if CONTROL_STATE_PATH.is_file():
+            st = json.loads(CONTROL_STATE_PATH.read_text(encoding="utf-8"))
+            if isinstance(st, dict):
+                bundle_path = str(st.get("bundle") or "").strip()
+    except Exception:
+        bundle_path = ""
+    if not bundle_path and LAST_SLOT_PATH.is_file():
+        try:
+            ls = json.loads(LAST_SLOT_PATH.read_text(encoding="utf-8"))
+            if isinstance(ls, dict):
+                bundle_path = str(ls.get("bundle") or "").strip()
+        except Exception:
+            bundle_path = ""
+    if not bundle_path:
+        return set()
+
+    bp = Path(bundle_path)
+    candidates = [
+        bp / "manifest.json" if bp.is_dir() else bp.with_suffix(".json"),
+        bp.parent / f"{bp.stem}.manifest.json",
+    ]
+    manifest_file = next((c for c in candidates if c.is_file()), None)
+    if manifest_file is None:
+        return set()
+
+    try:
+        mtime = manifest_file.stat().st_mtime
+    except Exception:
+        mtime = 0.0
+
+    cached = _MANIFEST_KEY_CACHE.get(bundle_path)
+    if cached and cached[0] == mtime:
+        return cached[1]
+
+    keys: set[str] = set()
+    try:
+        data = json.loads(manifest_file.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            for sec in ("params", "parameters", "defaults", "controls"):
+                raw = data.get(sec)
+                if isinstance(raw, dict) and raw:
+                    keys = {str(k) for k in raw.keys() if k}
+                    break
+                if isinstance(raw, list) and raw:
+                    for it in raw:
+                        if isinstance(it, dict):
+                            k = it.get("id") or it.get("key") or it.get("name")
+                            if k:
+                                keys.add(str(k))
+                        elif isinstance(it, str) and it:
+                            keys.add(it)
+                    if keys:
+                        break
+    except Exception:
+        keys = set()
+
+    _MANIFEST_KEY_CACHE[bundle_path] = (mtime, keys)
+    return keys
+
 def send_udp(sock: socket.socket, obj: dict[str, Any], dry: bool) -> None:
-    if dry: return
-    sock.sendto((json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8"), (UDP_HOST, UDP_PORT))
+    if dry:
+        return
+    payload = obj
+    if isinstance(obj, dict):
+        allowed = _active_manifest_keys_for_udp()
+        if allowed:
+            payload = dict(obj)
+            # Parameter-Mappings filtern, falls vorhanden
+            for field in ("params", "param_values", "values"):
+                if isinstance(payload.get(field), dict):
+                    filtered = {k: v for k, v in payload[field].items() if str(k) in allowed}
+                    if filtered:
+                        payload[field] = filtered
+            # Einzelne set_param-Nachrichten droppen, wenn Key nicht im Manifest liegt
+            msg_type = str(payload.get("type") or payload.get("cmd") or payload.get("op") or "")
+            pname = str(payload.get("param_id") or payload.get("name") or payload.get("param") or payload.get("key") or "").strip()
+            if pname and ("param" in msg_type or "param_id" in payload):
+                if pname not in allowed:
+                    return
+    sock.sendto((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"), (UDP_HOST, UDP_PORT))
+# /SYNAPS_UDP_MANIFEST_FILTER_V1
 
 def append_outbox(ep: dict[str, Any]) -> None:
     OUTBOX_LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -259,6 +343,42 @@ def main() -> int:
         tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
         os.replace(tmp, LAST_SLOT_PATH)
     # /SYNAPS_S0_AUTON_LOCK_SYNC_V1
+    # SYNAPS_MANIFEST_KEYS_V1
+
+    def _read_manifest_param_keys(bundle_path: str) -> list[str]:
+        if not bundle_path:
+            return []
+        bp = Path(bundle_path)
+        candidates = [
+            bp / "manifest.json" if bp.is_dir() else bp.with_suffix(".json"),
+            bp.parent / f"{bp.stem}.manifest.json",
+        ]
+        for cand in candidates:
+            if not cand.is_file():
+                continue
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            for section in ("params", "parameters", "defaults", "controls"):
+                raw = data.get(section)
+                if isinstance(raw, dict) and raw:
+                    return [str(k) for k in raw.keys() if k]
+                if isinstance(raw, list) and raw:
+                    keys = []
+                    for item in raw:
+                        if isinstance(item, dict):
+                            k = item.get("id") or item.get("key") or item.get("name")
+                            if k:
+                                keys.append(str(k))
+                        elif isinstance(item, str) and item:
+                            keys.append(item)
+                    if keys:
+                        return keys
+        return []
+    # /SYNAPS_MANIFEST_KEYS_V1
     while not STOP:
         desired_slot = _read_desired_s0_slot()
         merged_locks = _read_merged_locks()
@@ -272,12 +392,34 @@ def main() -> int:
                 for k, v in (desired_slot.get("params") or {}).items()
                 if isinstance(v, (int, float))
             }
-            if base:
-                cur = dict(base)
-                healthy_params = dict(base)
+            bundle_params = {}
+            bpath = Path(bundle)
+            for cand in (bpath.with_suffix(".json"), bpath / "manifest.json"):
+                if cand.is_file():
+                    try:
+                        import json as _j
+                        meta = _j.loads(cand.read_text(encoding="utf-8"))
+                        raw_p = meta.get("params") or meta.get("defaults") or {}
+                        if isinstance(raw_p, dict):
+                            for k, v in raw_p.items():
+                                if isinstance(v, (int, float)):
+                                    bundle_params[str(k)] = float(v)
+                                elif isinstance(v, dict) and isinstance(v.get("default"), (int, float)):
+                                    bundle_params[str(k)] = float(v["default"])
+                        if bundle_params:
+                            break
+                    except Exception:
+                        pass
+            next_params = bundle_params or base or {k: float(v[2]) for k, v in DEFAULT_BOUNDS.items()}
+            base = dict(next_params)
+            cur = dict(next_params)
+            healthy_params = dict(next_params)
             ou = {k: 0.0 for k in DEFAULT_BOUNDS}
             ep_id = 0
             ticks = 0
+            manifest_keys = _read_manifest_param_keys(bundle)
+            if manifest_keys:
+                cur = {k: cur.get(k, 0.0) for k in manifest_keys}
             nov_sum = 0.0
             ep_start = time.monotonic()
             _sync_last_slot_atomic(bundle, base)
@@ -327,7 +469,8 @@ def main() -> int:
             ok, last_r, last_guard = score_ep(m, nov)
             ep = {
                 "idempotency_key": hashlib.sha256(f"{SOURCE_HOST}:{bsha}:{args.seed}:{ep_id}:{int(time.time()//max(1,int(args.episode_sec)))}".encode()).hexdigest()[:24],
-                "slot": "s0", "bundle": bundle, "bundle_sha256": bsha, "seed": args.seed,
+                "slot": "s0", "bundle": bundle, "bundle_sha256": bsha,
+                "manifest_keys": _read_manifest_param_keys(bundle), "seed": args.seed,
                 "enabled": enabled,
                 "locked_params": sorted(merged_locks), "depth": depth, "ticks": ticks, "novelty": round(nov, 5),
                 "reward": last_r, "ok": ok, "guardrail_reason": last_guard, "metrics": m,
