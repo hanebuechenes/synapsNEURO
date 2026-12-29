@@ -432,9 +432,13 @@ def main() -> int:
 
         if not ok:
             last_guard = reason
+            _manifest_keys = _active_manifest_keys_for_udp()
+            if _manifest_keys:
+                healthy_params = {k: v for k, v in healthy_params.items() if k in _manifest_keys}
             cur = dict(healthy_params)
             for pid, val in cur.items():
-                if pid in DEFAULT_BOUNDS:
+                _allowed_tick = _active_manifest_keys_for_udp() or set(DEFAULT_BOUNDS.keys())
+                if pid in _allowed_tick:
                     if pid in merged_locks:
                         continue
                     send_udp(sock, {"cmd": "set_param", "param_id": pid, "value": round(val, 4)}, args.dry_run)
