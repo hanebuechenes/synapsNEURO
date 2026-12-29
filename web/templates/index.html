@@ -5311,15 +5311,27 @@ window.vmCommitParam = window.vmCommitParam || function () {};
   window.__synapsFetchBundleManifestMeta = fetchBundleManifestMeta;
 
   function activeModuleStem() {
+    const norm = (raw) => {
+      const s = String(raw || "").trim();
+      if (!s) return "";
+      if (window.__synapsNormBundleStem) return window.__synapsNormBundleStem(s);
+      return s.split("/").pop().replace(/\.synapsdsp$/i, "").trim();
+    };
+    const guards = new Set(["auto", "autonomous", "fallback_guard", "bundle.synapsdsp", "bundle"]);
+    const primary = document.getElementById("vm-s0-bundle");
+    if (primary) {
+      const v = norm(primary.value);
+      if (v && !guards.has(v.toLowerCase())) return v;
+    }
     const selects = Array.from(document.querySelectorAll("select"));
     for (const sel of selects) {
-      if (sel.closest("#vm-s0-params") || sel.id.includes("mod") || sel.id.includes("slot")) {
-        const v = (sel.value || "").replace(/\.synapsdsp$/, "").trim();
-        if (v && !["auto", "fallback_guard", "bundle.synapsdsp"].includes(v)) return v;
+      if (sel.id === "vm-s0-bundle" || sel.closest("#vm-s0-params") || sel.id.includes("mod") || sel.id.includes("slot")) {
+        const v = norm(sel.value);
+        if (v && !guards.has(v.toLowerCase())) return v;
       }
     }
     const txt = (document.body.innerText || "");
-    const m = txt.match(/\b(water_[a-z0-9_]+)\b/i);
+    const m = txt.match(/(water_[a-z0-9_]+)/i);
     return m ? m[1] : "water_hydro";
   }
 
@@ -5364,8 +5376,8 @@ window.vmCommitParam = window.vmCommitParam || function () {};
         };
       }
       return {
-        key: p.key || p.name || `p${idx}`,
-        label: p.label || p.name || `p${idx}`,
+        key: p.key || p.id || p.name || `p${idx}`,
+        label: p.label || p.name || p.id || p.key || `p${idx}`,
         unit: p.unit || "",
         min: Number.isFinite(Number(p.min)) ? Number(p.min) : 0,
         max: Number.isFinite(Number(p.max)) ? Number(p.max) : 1,
@@ -5410,70 +5422,102 @@ window.vmCommitParam = window.vmCommitParam || function () {};
       ? data.presets[presetName].params
       : (data?.presets ? Object.values(data.presets)[0]?.params : null) || {};
 
-    /* SYNAPS_SYNC_ROWS_REBUILD_V1 */
-    let effMeta = Array.isArray(meta) && meta.length ? meta : FALLBACK_META;
-    if (effMeta === FALLBACK_META && typeof manifestCache !== "undefined" && manifestCache.has(stem)) {
-      const cached = manifestCache.get(stem);
-      if (Array.isArray(cached) && cached.length) effMeta = cached;
-    }
-    const sig = `${stem}|${presetName}|${JSON.stringify(presetObj)}|${effMeta.map(x => x.key).join(",")}`;
+    /* SYNAPS_SYNC_ROWS_REBUILD_V5 */
+    const apiParams = Array.isArray(data?.manifest?.params)
+      ? data.manifest.params
+      : (Array.isArray(data?.params) ? data.params : null);
+
+    const effMeta = (apiParams && apiParams.length)
+      ? apiParams.map((p, idx) => {
+          if (typeof p === "string") {
+            return {
+              key: p,
+              label: p.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+              unit: "",
+              min: 0,
+              max: 1,
+              step: 0.01,
+              def: 0,
+            };
+          }
+          const key = String(p.id || p.key || p.name || `p${idx}`);
+          return {
+            key,
+            label: String(p.name || p.label || key),
+            unit: String(p.unit || ""),
+            min: Number.isFinite(Number(p.min)) ? Number(p.min) : 0,
+            max: Number.isFinite(Number(p.max)) ? Number(p.max) : 1,
+            step: Number.isFinite(Number(p.step)) ? Number(p.step) : 0.01,
+            def: Number.isFinite(Number(p.default ?? p.def)) ? Number(p.default ?? p.def) : 0,
+          };
+        })
+      : ((Array.isArray(meta) && meta.length) ? meta : FALLBACK_META);
+
+    const metaKeys = effMeta.map(m => m.key || "").join("|");
+    const sig = `${stem}|${presetName}|${JSON.stringify(presetObj)}|${metaKeys}`;
     const presetChanged = sig !== lastSignature;
 
-    let rows = Array.from(host.querySelectorAll(".vm-p-row"));
-    if (rows.length !== effMeta.length) {
-      host.innerHTML = effMeta.map((m, i) => `
-        <div class="vm-p-row" data-param-key="${m.key || ("p" + i)}">
-          <span title="${m.key || ""}">${m.label || m.key || ("P" + i)}</span>
-          <input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${m.def ?? m.min}">
-          <b>${m.def ?? m.min}${m.unit ? " " + m.unit : ""}</b>
-        </div>
-      `).join("");
-      rows = Array.from(host.querySelectorAll(".vm-p-row"));
-    }
-    if (!rows.length) return;
+    const currentKeys = Array.from(host.querySelectorAll(".vm-p-row"))
+      .map(r => r.dataset.paramKey || "")
+      .join("|");
 
+    if (currentKeys !== metaKeys) {
+      host.dataset.synapsActiveStem = stem;
+      host.innerHTML = effMeta.map((m, i) => {
+        const key = m.key || ("p" + i);
+        const label = m.label || key;
+        const unit = m.unit ? " " + m.unit : "";
+        const initVal = Object.prototype.hasOwnProperty.call(presetObj, key)
+          ? presetObj[key]
+          : (m.def ?? m.min);
+        return `<div class="vm-p-row" data-param-key="${key}"><span title="${key}">${label}</span><input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${initVal}" data-param-id="${key}" data-unit="${m.unit || ""}"><b>${initVal}${unit}</b></div>`;
+      }).join("");
+
+      host.querySelectorAll('input[type="range"]').forEach(inp => {
+        inp.addEventListener("input", () => {
+          inp.dataset.touched = "1";
+          syncTrackPct(inp);
+          const b = inp.closest(".vm-p-row")?.querySelector("b");
+          if (b) b.textContent = `${inp.value}${inp.dataset.unit ? " " + inp.dataset.unit : ""}`;
+        });
+        inp.addEventListener("change", () => {
+          inp.dataset.touched = "1";
+          pushParam(inp.dataset.paramId, inp.value);
+        });
+      });
+    }
+
+    const rows = Array.from(host.querySelectorAll(".vm-p-row"));
     rows.forEach((row, idx) => {
-      const m = effMeta[idx] || FALLBACK_META[idx];
+      const m = effMeta[idx];
       if (!m) return;
       const inp = row.querySelector('input[type="range"]');
       const lbl = row.querySelector("span, label");
       const valEl = row.querySelector("b");
       if (!inp) return;
 
+      row.dataset.paramKey = m.key;
+      if (lbl) { lbl.textContent = m.label || m.key; lbl.title = m.key; }
       inp.min = String(m.min);
       inp.max = String(m.max);
       inp.step = String(m.step);
       inp.dataset.paramId = m.key;
-      inp.dataset.unit = m.unit;
+      inp.dataset.unit = m.unit || "";
 
-      if (lbl) lbl.textContent = m.label;
-
-      const userDragging = document.activeElement === inp;
-      if (!userDragging) {
-        const current = Number(inp.value);
+      if (document.activeElement !== inp) {
         const presetVal = Object.prototype.hasOwnProperty.call(presetObj, m.key)
           ? Number(presetObj[m.key])
           : undefined;
         if (presetChanged && Number.isFinite(presetVal)) {
           inp.value = String(presetVal);
-        } else if (!Number.isFinite(current) || (current === 0 && Number(m.def) !== 0 && !inp.dataset.touched)) {
-          inp.value = String(Number.isFinite(presetVal) ? presetVal : m.def);
+        } else if (!inp.dataset.touched) {
+          inp.value = String(Number.isFinite(presetVal) ? presetVal : (m.def ?? m.min));
         }
       }
 
       syncTrackPct(inp);
       if (valEl) {
-        valEl.textContent = fmtNum(inp.value, m.step) + (m.unit ? ` ${m.unit}` : "");
-      }
-
-      if (!inp.dataset.syncBound) {
-        inp.dataset.syncBound = "1";
-        inp.addEventListener("input", () => {
-          inp.dataset.touched = "1";
-          syncTrackPct(inp);
-          if (valEl) valEl.textContent = fmtNum(inp.value, inp.step) + (inp.dataset.unit ? ` ${inp.dataset.unit}` : "");
-          pushParam(inp.dataset.paramId, inp.value);
-        });
+        valEl.textContent = `${inp.value}${m.unit ? " " + m.unit : ""}`;
       }
     });
 
