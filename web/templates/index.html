@@ -5408,14 +5408,30 @@ window.vmCommitParam = window.vmCommitParam || function () {};
       ? data.presets[presetName].params
       : (data?.presets ? Object.values(data.presets)[0]?.params : null) || {};
 
-    const rows = Array.from(host.querySelectorAll(".vm-p-row"));
-    if (!rows.length) return;
-
-    const sig = `${stem}|${presetName}|${JSON.stringify(presetObj)}`;
+    /* SYNAPS_SYNC_ROWS_REBUILD_V1 */
+    let effMeta = Array.isArray(meta) && meta.length ? meta : FALLBACK_META;
+    if (effMeta === FALLBACK_META && typeof manifestCache !== "undefined" && manifestCache.has(stem)) {
+      const cached = manifestCache.get(stem);
+      if (Array.isArray(cached) && cached.length) effMeta = cached;
+    }
+    const sig = `${stem}|${presetName}|${JSON.stringify(presetObj)}|${effMeta.map(x => x.key).join(",")}`;
     const presetChanged = sig !== lastSignature;
 
+    let rows = Array.from(host.querySelectorAll(".vm-p-row"));
+    if (rows.length !== effMeta.length) {
+      host.innerHTML = effMeta.map((m, i) => `
+        <div class="vm-p-row" data-param-key="${m.key || ("p" + i)}">
+          <span title="${m.key || ""}">${m.label || m.key || ("P" + i)}</span>
+          <input type="range" min="${m.min}" max="${m.max}" step="${m.step}" value="${m.def ?? m.min}">
+          <b>${m.def ?? m.min}${m.unit ? " " + m.unit : ""}</b>
+        </div>
+      `).join("");
+      rows = Array.from(host.querySelectorAll(".vm-p-row"));
+    }
+    if (!rows.length) return;
+
     rows.forEach((row, idx) => {
-      const m = meta[idx] || FALLBACK_META[idx];
+      const m = effMeta[idx] || FALLBACK_META[idx];
       if (!m) return;
       const inp = row.querySelector('input[type="range"]');
       const lbl = row.querySelector("span, label");
