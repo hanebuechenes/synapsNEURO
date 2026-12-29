@@ -206,6 +206,53 @@ def _active_manifest_keys_for_udp() -> set[str]:
     _MANIFEST_KEY_CACHE[bundle_path] = (mtime, keys)
     return keys
 
+
+def _manifest_bounds_for_bundle(bundle_path: str) -> dict[str, tuple[float, float, float]]:
+    bounds: dict[str, tuple[float, float, float]] = {}
+    if not bundle_path:
+        return bounds
+    bp = Path(bundle_path)
+    mf = bp / "manifest.json" if bp.is_dir() else bp.with_suffix(".json")
+    if not mf.is_file():
+        return bounds
+    try:
+        md = json.loads(mf.read_text(encoding="utf-8"))
+    except Exception:
+        return bounds
+    raw = md.get("params")
+    items = []
+    if isinstance(raw, list):
+        for it in raw:
+            if isinstance(it, dict):
+                pid = str(it.get("id") or it.get("name") or "").strip()
+                if pid:
+                    items.append((pid, it))
+    elif isinstance(raw, dict):
+        for k, v in raw.items():
+            pid = str(k).strip()
+            if pid:
+                items.append((pid, v if isinstance(v, dict) else {}))
+    for pid, spec in items:
+        lo_raw = spec.get("min", spec.get("lo", 0.0))
+        hi_raw = spec.get("max", spec.get("hi", 1.0))
+        try:
+            lo = float(lo_raw)
+            hi = float(hi_raw)
+        except Exception:
+            lo, hi = 0.0, 1.0
+        if hi <= lo:
+            lo, hi = 0.0, 1.0
+        step_raw = spec.get("step")
+        try:
+            step = float(step_raw) if step_raw is not None else max((hi - lo) * 0.05, 1e-4)
+        except Exception:
+            step = max((hi - lo) * 0.05, 1e-4)
+        if step <= 0:
+            step = max((hi - lo) * 0.05, 1e-4)
+        bounds[pid] = (lo, hi, step)
+    return bounds
+# /SYNAPS_MANIFEST_BOUNDS_V1
+
 def send_udp(sock: socket.socket, obj: dict[str, Any], dry: bool) -> None:
     if dry:
         return
@@ -447,22 +494,40 @@ def main() -> int:
             phase += args.tick_sec * 0.12
             drive = min(1.0, m["rms"] * 4.0)
             td = 0.0
-            for pid, (lo, hi, step) in DEFAULT_BOUNDS.items():
-                if pid in locks: continue
+            manifest_bounds = _manifest_bounds_for_bundle(bundle)
+            active_keys = set(manifest_bounds.keys()) or _active_manifest_keys_for_udp()
+            merged_bounds: dict[str, tuple[float, float, float]] = {}
+            if manifest_bounds:
+                for k, bnd in manifest_bounds.items():
+                    merged_bounds[k] = DEFAULT_BOUNDS.get(k, bnd)
+                loop_keys = sorted(merged_bounds.keys())
+            elif active_keys:
+                loop_keys = sorted(active_keys)
+                for k in loop_keys:
+                    merged_bounds[k] = DEFAULT_BOUNDS.get(k, (0.0, 1.0, 0.04))
+            else:
+                loop_keys = sorted(DEFAULT_BOUNDS.keys())
+                merged_bounds = dict(DEFAULT_BOUNDS)
+            cur = {k: v for k, v in cur.items() if not active_keys or k in active_keys}
+            _, explore_scale = read_prior_bias(bundle, args.seed)
+            for pid in loop_keys:
+                if pid in merged_locks: continue
+                lo, hi, step = merged_bounds[pid]
                 anc = base.get(pid, (lo + hi) * 0.5)
-                _, explore_scale = read_prior_bias(bundle, args.seed)
-                ou[pid] = ou[pid] - 0.18 * ou[pid] * args.tick_sec + (0.08 * max(0.1, depth) * explore_scale) * math.sqrt(args.tick_sec) * rng.gauss(0.0, 1.0)
+                ou_prev = ou.get(pid, 0.0)
+                ou_nxt = ou_prev - 0.18 * ou_prev * args.tick_sec + (0.08 * max(0.1, depth) * explore_scale) * math.sqrt(args.tick_sec) * rng.gauss(0.0, 1.0)
+                ou[pid] = ou_nxt
                 lfo = math.sin(phase + (sum(ord(c) for c in pid) % 17)) * 0.06 * depth
-                fol = (drive - 0.5) * 0.05 * depth if pid in ("timbre", "space", "bubble_density") else 0.0
-                span = hi - lo
-                tgt = max(lo, min(hi, anc + (ou[pid] + lfo + fol) * span * 0.35))
+                fol = (drive - 0.5) * 0.05 * depth if pid in ("timbre", "space", "bubble_density", "flux_mod", "sat_drive", "hiss_amt") else 0.0
+                span = max(hi - lo, 1e-6)
+                tgt = max(lo, min(hi, anc + (ou_nxt + lfo + fol) * span * 0.35))
                 prev = cur.get(pid, anc)
                 nxt = max(lo, min(hi, prev + max(-step, min(step, tgt - prev))))
                 cur[pid] = nxt
-                td += abs(nxt - prev) / max(span, 1e-6)
+                td += abs(nxt - prev) / span
                 send_udp(sock, {"cmd": "set_param", "param_id": pid, "value": round(nxt, 4)}, args.dry_run)
             ticks += 1
-            nov_sum += td / max(1, len(DEFAULT_BOUNDS))
+            nov_sum += td / max(1, len(loop_keys))
             if m["clip_ratio"] == 0.0 and m["nan_inf_count"] == 0.0:
                 healthy_params = dict(cur)
 
