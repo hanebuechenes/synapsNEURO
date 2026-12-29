@@ -1603,7 +1603,17 @@ function ensureStripsOnce(slots) {
       if (!data) { dot.className="dot off"; lbl.textContent="OFF"; return; }
       dot.className = data.connected ? "dot" : "dot warn"; lbl.textContent = data.connected ? "LIVE" : "BUF";
       refreshRunMode();
-      const slots = effectiveSlots(), master = data.latest?.master || {};
+      if (!window.__synapsAutonFetchInFlight && (!window.__synapsAutonTs || (Date.now() - window.__synapsAutonTs) > 1500)) {
+        window.__synapsAutonFetchInFlight = true;
+        window.__synapsAutonTs = Date.now();
+        fetch("/api/s0-auton/status", {cache:"no-store"}).then(r => r.ok ? r.json() : null).then(d => { if (d && d.metrics) window.__synapsAutonMetrics = d.metrics; }).catch(() => {}).finally(() => { window.__synapsAutonFetchInFlight = false; });
+      }
+      const slots = effectiveSlots();
+      /* SYNAPS_AUTON_METER_FALLBACK_V1 */
+      let master = data.latest?.master || {};
+      if ((!master || (master.rms == null && master.peak == null)) && window.__synapsAutonMetrics) {
+        master = { ...master, rms: window.__synapsAutonMetrics.rms ?? 0, peak: window.__synapsAutonMetrics.peak ?? 0 };
+      }
       ensureStripsOnce(slots);
       allMuted = slots.every(s => s.mute);
       document.getElementById("btn-mute-all").textContent = allMuted ? "UNMUTE ALL" : "MUTE ALL";
