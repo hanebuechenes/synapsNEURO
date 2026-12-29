@@ -21,3 +21,11 @@ storage/archive/
 storage/jobs/
 .last_slot_s0.json
 .slot_locks.json
+storage/last_sweep_report.json
+storage/telemetry_outbox.jsonl
+storage/baseline_96_report.json
+storage/bundle_drift_report.json
+storage/patch_gen_candidates.json
+storage/quarantine_hashes.json
+storage/s0_auton_state.json
+storage/s0_brain_priors.json
