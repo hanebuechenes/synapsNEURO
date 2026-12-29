@@ -557,8 +557,8 @@ def create_app(runner) -> FastAPI:
         s0 = slots[0] if slots else {}
         return {
             "ok": True,
-            "seq": latest.get("seq", 0),
-            "mode": latest.get("mode") or st.get("mode") or "semi_autonomous",
+            "seq": (latest or {}).get("seq", 0) if isinstance(latest, dict) else 0,
+            "mode": (latest.get("mode") if isinstance(latest, dict) else None) or st.get("mode") or "semi_autonomous",
             "rms": s0.get("rms", 0.0),
             "peak": s0.get("peak", 0.0),
             "bundle": s0.get("bundle", ""),
@@ -1175,6 +1175,11 @@ def create_app(runner) -> FastAPI:
                         if key in data:
                             cur[key] = data[key]
                     slots_src[sid] = cur
+                    if sid == "s0" and isinstance(cur.get("bundle"), str):
+                        try:
+                            _sync_s0_auton_bundle(cur["bundle"])
+                        except Exception:
+                            pass
             sync_fn = g.get("_sync_slot_overrides_disk")
             if callable(sync_fn):
                 try:
@@ -1339,6 +1344,109 @@ def create_app(runner) -> FastAPI:
 
 
 
+
+
+    # SYNAPS_S0_AUTON_BUNDLE_SYNC_V1
+    def _sync_s0_auton_bundle(bundle_val: str) -> None:
+        import hashlib as _hl, os as _os, time as _tm
+        from pathlib import Path as _P
+        raw = str(bundle_val or "").strip()
+        if not raw:
+            return
+        bp = _P(raw)
+        if not bp.is_absolute():
+            name = raw if raw.endswith(".synapsdsp") else f"{raw}.synapsdsp"
+            bp = _P("/opt/synapsDSP/modules") / name
+        b_str = str(bp)
+        sha = "unknown"
+        if bp.is_file():
+            try:
+                sha = _hl.sha256(bp.read_bytes()).hexdigest()[:16]
+            except Exception:
+                pass
+        st_path = _P("/opt/synapsNEURO/storage/s0_auton_state.json")
+        st_path.parent.mkdir(parents=True, exist_ok=True)
+        cur = {}
+        if st_path.is_file():
+            try:
+                loaded = json.loads(st_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    cur = loaded
+            except Exception:
+                cur = {}
+        if cur.get("bundle") == b_str:
+            return
+        cur["bundle"] = b_str
+        cur["bundle_sha256"] = sha
+        cur["episode_id"] = 0
+        cur["updated_at"] = int(_tm.time())
+        tmp = st_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cur, indent=2, sort_keys=True), encoding="utf-8")
+        _os.replace(tmp, st_path)
+    # /SYNAPS_S0_AUTON_BUNDLE_SYNC_V1
+    # SYNAPS_S0_AUTON_OWNERSHIP_V1
+    def _read_s0_locks_file() -> list[str]:
+        lp = Path("/opt/synapsNEURO/.slot_locks.json")
+        if not lp.is_file():
+            return []
+        try:
+            d = json.loads(lp.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and isinstance(d.get("locked_params"), list):
+                return sorted({str(x) for x in d["locked_params"] if x})
+        except Exception:
+            pass
+        return []
+
+    def _write_s0_locks_file(keys: list[str]) -> list[str]:
+        import os as _os, time as _time
+        lp = Path("/opt/synapsNEURO/.slot_locks.json")
+        clean = sorted({str(x) for x in (keys or []) if x})
+        payload = {"locked_params": clean, "updated_at": int(_time.time())}
+        tmp = lp.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        _os.replace(tmp, lp)
+        return clean
+
+    @app.get("/api/s0-auton/status")
+    def s0_auton_status() -> dict:
+        import time as _time
+        p = Path("/opt/synapsNEURO/storage/s0_auton_state.json")
+        cur = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {
+            "enabled": True, "depth": 0.65, "episode_id": 0, "last_reward": 0.0, "params": {}
+        }
+        file_locks = _read_s0_locks_file()
+        state_locks = cur.get("locked_params") if isinstance(cur.get("locked_params"), list) else []
+        merged = sorted({str(x) for x in (file_locks + state_locks) if x})
+        updated = float(cur.get("updated_at") or 0)
+        age = max(0.0, _time.time() - updated) if updated > 0 else 999.0
+        enabled = bool(cur.get("enabled", True))
+        cur["locked_params"] = merged
+        cur["locks_merged"] = merged
+        cur["state_age_sec"] = round(age, 2)
+        cur["owner"] = "autonomous" if (enabled and age < 8.0) else "manual"
+        return cur
+
+    @app.post("/api/s0-auton/control")
+    async def s0_auton_control(request: Request) -> dict:
+        import os as _os, time as _time
+        payload = await request.json()
+        p = Path("/opt/synapsNEURO/storage/s0_auton_state.json")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        cur = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+        if "enabled" in payload: cur["enabled"] = bool(payload["enabled"])
+        if "depth" in payload: cur["depth"] = max(0.0, min(1.0, float(payload["depth"])))
+        if "locked_params" in payload and isinstance(payload["locked_params"], list):
+            merged = _write_s0_locks_file(payload["locked_params"])
+            cur["locked_params"] = merged
+        if "bundle" in payload and isinstance(payload["bundle"], str):
+            _sync_s0_auton_bundle(payload["bundle"])
+            cur = json.loads(p.read_text(encoding="utf-8"))
+        cur["updated_at"] = int(_time.time())
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cur, indent=2, sort_keys=True), encoding="utf-8")
+        _os.replace(tmp, p)
+        return s0_auton_status()
+    # /SYNAPS_S0_AUTON_OWNERSHIP_V1
 
     return app
 

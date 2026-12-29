@@ -995,6 +995,193 @@
     background: linear-gradient(180deg, #e8fdff 0%, #00d8f6 100%) !important;
   }
 </style>
+
+
+
+<style id="synaps-s0-rack-style">
+@keyframes s0Pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.82); }
+}
+#neuro-brain-hud, #synaps-single-footer, #synaps-footer-clean, footer.bar {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+body { padding-bottom: 8px !important; }
+
+#synaps-rack-3col {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  align-items: start !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-left, #synaps-col-mid, #synaps-col-right {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+  width: 100% !important;
+}
+
+#s0-modulator-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(125, 249, 255, 0.38);
+  background: linear-gradient(180deg, rgba(11, 20, 36, 0.98), rgba(6, 11, 22, 0.98));
+  font-family: monospace;
+  color: #e6f1ff;
+}
+#s0-modulator-card .s0-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#s0-modulator-card .s0-leds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 9.5px;
+  color: #a8c7ea;
+}
+.s0-led { display: inline-flex; align-items: center; gap: 4px; }
+.s0-dot { width: 8px; height: 8px; border-radius: 999px; background: #3b4d66; }
+.s0-dot.on { background: #38f2b3; box-shadow: 0 0 8px #38f2b3; }
+.s0-dot.pulse { animation: s0Pulse 1.2s ease-in-out infinite; }
+.s0-dot.warn { background: #ffbe3b; box-shadow: 0 0 8px #ffbe3b; }
+.s0-dot.err { background: #ff5c77; box-shadow: 0 0 8px #ff5c77; }
+#s0-modulator-card .s0-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+#s0-modulator-card button {
+  font: 10px/1.1 monospace;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(125, 249, 255, 0.35);
+  background: #0d192e;
+  color: #e6f1ff;
+  cursor: pointer;
+}
+#s0-modulator-card button.is-paused {
+  border-color: rgba(255, 190, 59, 0.7);
+  color: #ffd57a;
+}
+#s0-modulator-card .s0-slider-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 40px;
+  gap: 6px;
+  align-items: center;
+  font-size: 10px;
+}
+#s0-modulator-card .s0-meters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.s0-meter {
+  background: rgba(4, 9, 18, 0.85);
+  border: 1px solid rgba(125, 249, 255, 0.14);
+  border-radius: 6px;
+  padding: 5px 7px;
+}
+.s0-meter-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  color: #9cb8d8;
+  margin-bottom: 4px;
+}
+.s0-bar { height: 5px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.s0-bar > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #38bdf8, #38f2b3); transition: width 220ms ease; }
+#s0-modulator-card .s0-meta { font-size: 9px; color: #96b2d4; line-height: 1.35; word-break: break-word; }
+#s0-modulator-card .s0-params {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 165px;
+  overflow: auto;
+  padding: 5px;
+  border-radius: 6px;
+  background: rgba(4, 8, 16, 0.85);
+  border: 1px solid rgba(125, 249, 255, 0.12);
+}
+.s0-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(18, 32, 56, 0.78);
+  border: 1px solid transparent;
+  font-size: 9px;
+  cursor: pointer;
+  user-select: none;
+}
+.s0-chip.is-locked {
+  border-color: rgba(255, 190, 59, 0.75);
+  background: rgba(58, 42, 14, 0.65);
+}
+.s0-chip b { color: #7df9ff; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+<style id="synaps-deflicker-guard-css">
+#synaps-rack-3col {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  align-items: start !important;
+}
+#synaps-col-left, #synaps-col-mid, #synaps-col-right {
+  min-width: 0 !important;
+  width: 100% !important;
+}
+#synaps-col-right > #synaps-fx-card {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+</style>
+<style id="synaps-s0-wide-css">
+#synaps-rack-3col {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) !important;
+  gap: 10px !important;
+  align-items: start !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-left,
+#synaps-col-mid,
+#synaps-col-right {
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-mid > *,
+#s0-modulator-card,
+#s0-modulator-card .s0-meters,
+#s0-modulator-card .s0-params {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+#s0-modulator-card .s0-params {
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)) !important;
+  max-height: 220px !important;
+}
+</style>
 </head>
 <body>
   <canvas id="bio-gl"></canvas>
@@ -3611,7 +3798,7 @@ function ensureStripsOnce(slots) {
     });
   }
   hideDupStrips();
-  setInterval(hideDupStrips, 1000);
+  /* disabled: hideDupStrips */
 })();
 </script>
 <script id="synaps-cymatics-manifest-fix">
@@ -4777,7 +4964,7 @@ window.__isActiveS0Manifest = window.__isActiveS0Manifest || function(url) {
 
   ensureFxCard();
   setTimeout(ensureFxCard, 600);
-  setInterval(ensureFxCard, 2000);
+  /* disabled: ensureFxCard */
 })();
 </script>
 <script id="synaps-fx-pos-js">
@@ -4797,7 +4984,7 @@ window.__isActiveS0Manifest = window.__isActiveS0Manifest || function(url) {
   }
   placeFxCard();
   setTimeout(placeFxCard, 400);
-  setInterval(placeFxCard, 2000);
+  /* disabled: placeFxCard */
 })();
 </script>
 <script id="synaps-fx-leds-js">
@@ -5239,5 +5426,906 @@ window.vmCommitParam = window.vmCommitParam || function () {};
 })();
 </script>
 <!-- SYNAPS_PARAM_SYNC_END -->
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script id="synaps-s0-modulator-mount">(() => {
+  const CARD_ID = "s0-modulator-card";
+  let timer = null;
+  let placing = false;
+
+  const ensureCard = () => {
+    let d = document.getElementById(CARD_ID);
+    if (d) return d;
+    d = document.createElement("section");
+    d.id = CARD_ID;
+    d.className = "panel";
+    d.innerHTML = `
+      <div class="s0-top">
+        <div class="s0-leds">
+          <span class="s0-led"><i id="s0-led-beat" class="s0-dot"></i>S0 MOD</span>
+          <span class="s0-led"><i id="s0-led-guard" class="s0-dot on"></i>GUARD</span>
+          <span class="s0-led"><i id="s0-led-lock" class="s0-dot"></i>LOCK</span>
+        </div>
+        <div class="s0-btns">
+          <button type="button" id="s0-auton-toggle">Active</button>
+          <button type="button" id="s0-auton-refresh">Sync</button>
+          <button type="button" id="s0-auton-depth-reset">0.65</button>
+        </div>
+      </div>
+      <div class="s0-slider-row">
+        <label for="s0-auton-depth">depth</label>
+        <input id="s0-auton-depth" type="range" min="0" max="1" step="0.05" value="0.65" style="width:100%;margin:0;" />
+        <span id="s0-auton-depth-val">0.65</span>
+      </div>
+      <div class="s0-meters">
+        <div class="s0-meter">
+          <div class="s0-meter-top"><span>REWARD</span><b id="s0-auton-reward">0.00</b></div>
+          <div class="s0-bar"><i id="s0-bar-reward"></i></div>
+        </div>
+        <div class="s0-meter">
+          <div class="s0-meter-top"><span>NOVELTY</span><b id="s0-auton-novelty">0.000</b></div>
+          <div class="s0-bar"><i id="s0-bar-novelty"></i></div>
+        </div>
+      </div>
+      <div id="s0-auton-meta" class="s0-meta">ep: 0 · pri: 1.00 · crest: - · clip: -</div>
+      <div id="s0-auton-params" class="s0-params"></div>
+    `;
+    return d;
+  };
+
+  const safeMove = (parent, el) => {
+    if (!parent || !el || el === parent || el.contains(parent)) return;
+    if (el.parentElement !== parent) parent.appendChild(el);
+  };
+
+  const findPanel = (rx) => Array.from(document.querySelectorAll("section,div,article")).find(
+    el => !el.closest("#" + CARD_ID) && el.id !== "synaps-rack-3col" && !el.id.startsWith("synaps-col-") &&
+         rx.test((el.textContent || "").trim().slice(0, 140)) &&
+         el.getBoundingClientRect().height > 40 && el.getBoundingClientRect().height < 950
+  ) || null;
+
+  const ensureGrid = () => {
+    let grid = document.getElementById("synaps-rack-3col");
+    if (grid) return grid;
+    const anchor = findPanel(/S0\s*[·.]?\s*MODULE OPTIONS/i) || document.getElementById("synaps-fx-card");
+    if (!anchor || !anchor.parentElement) return null;
+    grid = document.createElement("div");
+    grid.id = "synaps-rack-3col";
+    const left = document.createElement("div"); left.id = "synaps-col-left";
+    const mid = document.createElement("div"); mid.id = "synaps-col-mid";
+    const right = document.createElement("div"); right.id = "synaps-col-right";
+    grid.append(left, mid, right);
+    anchor.parentElement.insertBefore(grid, anchor);
+    return grid;
+  };
+
+  const placeOnce = () => {
+    if (placing) return;
+    placing = true;
+    try {
+      const grid = ensureGrid();
+      if (!grid) return;
+      const left = document.getElementById("synaps-col-left");
+      const mid = document.getElementById("synaps-col-mid");
+      const right = document.getElementById("synaps-col-right");
+      const card = ensureCard();
+
+      const modOpts = findPanel(/S0\s*[·.]?\s*MODULE OPTIONS/i);
+      const water = findPanel(/water_ocean\s*0\.\d+/i);
+      const bus = findPanel(/MASTER\s*[·.]?\s*BUS OPTIONS/i);
+      const stereo = Array.from(document.querySelectorAll("section,div,article")).find(
+        el => !el.closest("#" + CARD_ID) && /^MASTER STEREO/i.test((el.textContent || "").trim())
+      ) || null;
+      const fx = document.getElementById("synaps-fx-card");
+
+      safeMove(left, modOpts);
+      if (water && water !== modOpts) safeMove(left, water);
+      safeMove(mid, card);
+
+      safeMove(right, bus);
+      if (stereo) { stereo.style.display = ""; stereo.style.visibility = "visible"; safeMove(right, stereo); }
+      if (fx) { fx.style.display = "flex"; fx.style.visibility = "visible"; safeMove(right, fx); }
+    } finally {
+      placing = false;
+    }
+  };
+
+  const bindControls = () => {
+    const card = ensureCard();
+    const btn = card.querySelector("#s0-auton-toggle");
+    if (!btn || btn.dataset.bound) return;
+    btn.dataset.bound = "1";
+
+    let enabled = true;
+    let lockedSet = new Set();
+    const syncBtn = card.querySelector("#s0-auton-refresh");
+    const rstBtn = card.querySelector("#s0-auton-depth-reset");
+    const dEl = card.querySelector("#s0-auton-depth");
+    const dV = card.querySelector("#s0-auton-depth-val");
+    const rEl = card.querySelector("#s0-auton-reward");
+    const nEl = card.querySelector("#s0-auton-novelty");
+    const bR = card.querySelector("#s0-bar-reward");
+    const bN = card.querySelector("#s0-bar-novelty");
+    const mEl = card.querySelector("#s0-auton-meta");
+    const pEl = card.querySelector("#s0-auton-params");
+    const lBeat = card.querySelector("#s0-led-beat");
+    const lGuard = card.querySelector("#s0-led-guard");
+    const lLock = card.querySelector("#s0-led-lock");
+
+    const postCtrl = async (payload) => {
+      try {
+        await fetch("/api/s0-auton/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch (_) {}
+      await refresh();
+    };
+
+/* SYNAPS_AUTON_PARAM_LABELS_V1 */window.AUTON_PARAM_LABELS = window.AUTON_PARAM_LABELS || { bubble_density: 'density' }; window.autonParamLabel = window.autonParamLabel || ((k) => (Object.prototype.hasOwnProperty.call(window.AUTON_PARAM_LABELS, k) ? window.AUTON_PARAM_LABELS[k] : k)); const autonParamLabel = window.autonParamLabel;/* /SYNAPS_AUTON_PARAM_LABELS_V1 */
+    const renderParams = (params) => {
+      if (!pEl) return;
+      const entries = Object.entries(params || {});
+      if (!entries.length) {
+        pEl.innerHTML = `<div class="s0-chip"><b>state</b><span>empty</span></div>`;
+        return;
+      }
+      const sig = entries.map(([k, v]) => `${k}:${v}:${lockedSet.has(k) ? 1 : 0}`).join("|");
+      if (pEl.dataset.sig === sig) return;
+      pEl.dataset.sig = sig;
+      pEl.innerHTML = entries.map(([k, v]) => {
+        const val = typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(3)) : v;
+        const cls = lockedSet.has(k) ? "s0-chip is-locked" : "s0-chip";
+        return `<div class="${cls}" data-param="${k}" title="Klick: Lock/Unlock"><b title="${k}">${autonParamLabel(k)}</b><span>${val}</span></div>`;
+      }).join("");
+    };
+
+    pEl?.addEventListener("click", (ev) => {
+      const chip = ev.target.closest("[data-param]");
+      if (!chip) return;
+      const key = chip.getAttribute("data-param");
+      if (!key) return;
+      if (lockedSet.has(key)) lockedSet.delete(key);
+      else lockedSet.add(key);
+      postCtrl({ locked_params: Array.from(lockedSet) });
+    });
+
+    const refresh = async () => {
+      try {
+        const r = await fetch("/api/s0-auton/status", { cache: "no-store" });
+        if (!r.ok) throw new Error("http");
+        const d = await r.json();
+        enabled = Boolean(d.enabled ?? true);
+        const depth = Number(d.depth ?? 0.65);
+        const reward = Number(d.last_reward ?? 0);
+        const novelty = Number(d.last_novelty ?? 0);
+        const locks = Array.isArray(d.locked_params) ? d.locked_params : [];
+        lockedSet = new Set(locks);
+        const guard = d.last_guardrail;
+        const m = d.metrics || {};
+
+        btn.textContent = enabled ? "Active" : "Paused";
+        btn.classList.toggle("is-paused", !enabled);
+        if (dEl && document.activeElement !== dEl) dEl.value = String(depth);
+        if (dV) dV.textContent = depth.toFixed(2);
+        if (rEl) rEl.textContent = reward.toFixed(2);
+        if (nEl) nEl.textContent = novelty.toFixed(3);
+        if (bR) bR.style.width = `${Math.max(0, Math.min(100, (reward / 1.0) * 100))}%`;
+        if (bN) bN.style.width = `${Math.max(0, Math.min(100, (novelty / 0.25) * 100))}%`;
+
+        lBeat?.classList.toggle("on", enabled);
+        lBeat?.classList.toggle("pulse", enabled);
+        lGuard?.classList.toggle("on", !guard);
+        lGuard?.classList.toggle("warn", Boolean(guard));
+        lLock?.classList.toggle("on", locks.length > 0);
+
+        const crest = m.crest_db != null ? `${Number(m.crest_db).toFixed(1)}dB` : "-";
+        const clip = m.clip_ratio != null ? Number(m.clip_ratio).toFixed(3) : "-";
+        if (mEl) mEl.textContent = `ep: ${d.episode_id ?? 0} · pri: ${Number(d.explore_scale ?? 1).toFixed(2)} · locks: ${locks.length ? locks.join(",") : "-"} · crest: ${crest} · clip: ${clip}`;
+        renderParams(d.params);
+      } catch (_) {
+        lBeat?.classList.remove("on", "pulse");
+        lGuard?.classList.add("err");
+      }
+    };
+
+    btn.addEventListener("click", () => postCtrl({ enabled: !enabled }));
+    syncBtn?.addEventListener("click", refresh);
+    rstBtn?.addEventListener("click", () => postCtrl({ depth: 0.65 }));
+    dEl?.addEventListener("change", () => postCtrl({ depth: Number(dEl.value) }));
+    dEl?.addEventListener("input", () => { if (dV) dV.textContent = Number(dEl.value).toFixed(2); });
+
+    refresh();
+    if (!timer) timer = setInterval(refresh, 2000);
+  };
+
+  const boot = () => { placeOnce(); bindControls(); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+  setTimeout(boot, 500);
+  setTimeout(boot, 1800);
+})();</script>
+<style id="synaps-s0-visual-fill-css">
+#synaps-rack-3col { align-items: stretch !important; }
+#synaps-col-mid > #s0-modulator-card {
+  flex: 1 1 auto !important;
+  padding: 10px 10px !important;
+}
+#s0-modulator-card .s0-params {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  max-height: none !important;
+  flex: 1 1 auto !important;
+  align-content: start !important;
+}
+</style>
+<style id="synaps-left-mod-1third-css">
+#synaps-rack-3col {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) !important;
+  gap: 10px !important;
+  align-items: start !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-left,
+#synaps-col-left > *,
+#synaps-col-left .panel,
+#synaps-col-left [class*="module"],
+#synaps-col-left [class*="card"] {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-left input[type="range"] {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+</style>
+
+<style id="synaps-vmix-rows-clean-css">
+#synaps-col-left .vmix-strip {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-left .vmix-row {
+  display: grid !important;
+  grid-template-columns: minmax(90px, 120px) minmax(0, 1fr) 56px !important;
+  align-items: center !important;
+  gap: 8px !important;
+  width: 100% !important;
+  flex: none !important;
+}
+#synaps-col-left .vmix-row input[type="range"] {
+  width: 100% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+}
+</style>
+
+<script id="synaps-sync-left-width-js">(() => {
+  const sync = () => {
+    const col = document.getElementById("synaps-col-left");
+    if (!col) return;
+    const panels = Array.from(col.children).filter(el => el.getBoundingClientRect().height > 40);
+    if (panels.length < 2) return;
+    const targetW = Math.max(...panels.map(el => Math.round(el.getBoundingClientRect().width)));
+    if (targetW < 200) return;
+    for (const el of panels) {
+      el.style.setProperty("width", targetW + "px", "important");
+      el.style.setProperty("max-width", targetW + "px", "important");
+      el.style.setProperty("min-width", targetW + "px", "important");
+      el.style.setProperty("box-sizing", "border-box", "important");
+    }
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", sync, { once: true });
+  else sync();
+  setTimeout(sync, 400);
+  setTimeout(sync, 1500);
+  window.addEventListener("resize", sync, { passive: true });
+})();</script>
+<style id="synaps-dock-inner-1third-css">
+#synaps-col-left #dock,
+#synaps-col-left .dock,
+#synaps-col-left .mixer-stage-wrap,
+#synaps-col-left .vmix-grid,
+#synaps-col-left .vmix-col,
+#synaps-col-left .vmix-opts,
+#synaps-col-left .vmix-hdr {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  flex: 1 1 100% !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-left .vmix-row {
+  display: grid !important;
+  grid-template-columns: minmax(90px, 130px) minmax(0, 1fr) 58px !important;
+  align-items: center !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+#synaps-col-left .vmix-row input[type="range"] {
+  width: 100% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+}
+</style>
+<style id="synaps-s0-mod-noscroll-css">
+#synaps-col-left #dock,
+#synaps-col-left .dock,
+#synaps-col-left .mixer-stage-wrap,
+#synaps-col-left .vmix-grid,
+#synaps-col-left .vmix-col,
+#synaps-col-left .vmix-opts,
+#synaps-col-left .vmix-strip {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+}
+#synaps-col-left .vmix-rows,
+#synaps-col-left .vmix-params,
+#synaps-col-left [class*="params"] {
+  max-height: none !important;
+  overflow: visible !important;
+}
+#synaps-col-left .vmix-row {
+  display: grid !important;
+  grid-template-columns: minmax(105px, 145px) minmax(0, 1fr) 64px !important;
+  align-items: center !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+#synaps-col-left input[type="range"].s0-mod-driven {
+  outline: 1px solid rgba(56, 242, 179, 0.55);
+  border-radius: 6px;
+}
+#synaps-col-left input[type="range"].s0-user-dragging {
+  outline: 1px solid rgba(255, 190, 59, 0.85);
+}
+</style>
+<script id="synaps-s0-live-faders-js">(() => {
+  const NORM_KEY = s => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const dragging = new WeakMap();
+
+  const markDrag = (inp) => {
+    if (!inp || inp.dataset.s0DragBound) return;
+    inp.dataset.s0DragBound = "1";
+    const down = () => {
+      dragging.set(inp, Date.now() + 1200);
+      inp.classList.add("s0-user-dragging");
+    };
+    const up = () => {
+      dragging.set(inp, Date.now() + 1200);
+      setTimeout(() => inp.classList.remove("s0-user-dragging"), 900);
+    };
+    inp.addEventListener("pointerdown", down, { passive: true });
+    inp.addEventListener("mousedown", down, { passive: true });
+    inp.addEventListener("touchstart", down, { passive: true });
+    window.addEventListener("pointerup", up, { passive: true });
+    window.addEventListener("mouseup", up, { passive: true });
+    window.addEventListener("touchend", up, { passive: true });
+  };
+
+  const findInputs = () => {
+    const root = document.getElementById("synaps-col-left") || document;
+    const map = new Map();
+    root.querySelectorAll('input[type="range"]').forEach(inp => {
+      markDrag(inp);
+      const row = inp.closest(".vmix-row, tr, li, div, section") || inp.parentElement;
+      const labelTxt = [
+        inp.name, inp.id, inp.getAttribute("aria-label"), inp.dataset.param,
+        row ? (row.querySelector("label, .label, span, b")?.textContent || row.textContent?.slice(0, 40)) : ""
+      ].join(" ");
+      const key = NORM_KEY(labelTxt);
+      if (key) map.set(key, inp);
+    });
+    return map;
+  };
+
+  const matchInput = (map, paramKey) => {
+    const nk = NORM_KEY(paramKey);
+    if (!nk) return null;
+    if (map.has(nk)) return map.get(nk);
+    for (const [k, inp] of map.entries()) {
+      if (k.includes(nk) || nk.includes(k)) return inp;
+    }
+    return null;
+  };
+
+  const syncFaders = async () => {
+    try {
+      const r = await fetch("/api/s0-auton/status", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const params = d.params || {};
+      const locked = new Set((d.locked_params || []).map(NORM_KEY));
+      const map = findInputs();
+
+      for (const [k, rawVal] of Object.entries(params)) {
+        const val = Number(rawVal);
+        if (!Number.isFinite(val)) continue;
+        const inp = matchInput(map, k);
+        if (!inp) continue;
+
+        const isLocked = locked.has(NORM_KEY(k));
+        const dragUntil = dragging.get(inp) || 0;
+        const isBusy = document.activeElement === inp || Date.now() < dragUntil;
+
+        inp.classList.toggle("s0-mod-driven", !isLocked && Boolean(d.enabled));
+        if (isBusy || isLocked) continue;
+
+        const min = Number.isFinite(parseFloat(inp.min)) ? parseFloat(inp.min) : 0;
+        const max = Number.isFinite(parseFloat(inp.max)) ? parseFloat(inp.max) : 1;
+        let target = val;
+        if (max > 1.5 && val >= 0 && val <= 1) target = min + val * (max - min);
+        target = Math.max(min, Math.min(max, target));
+
+        const cur = parseFloat(inp.value);
+        if (!Number.isFinite(cur) || Math.abs(cur - target) > 1e-4) {
+          inp.value = String(target);
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+    } catch (_) {}
+  };
+
+  const boot = () => {
+    findInputs();
+    syncFaders();
+    setInterval(syncFaders, 400);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})();</script>
+<style id="synaps-s0-mod-log-css">
+#s0-modulator-card .s0-cmd-log {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(3, 7, 15, 0.92);
+  border: 1px solid rgba(125, 249, 255, 0.16);
+  font-family: monospace;
+  font-size: 9px;
+  line-height: 1.38;
+  color: #9ec2e6;
+  max-height: 112px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+#s0-modulator-card .s0-cmd-log .s0-log-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #7df9ff;
+  margin-bottom: 3px;
+  font-size: 8.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+#s0-modulator-card .s0-cmd-line {
+  display: block;
+  border-top: 1px dashed rgba(125, 249, 255, 0.08);
+  padding: 1.5px 0;
+}
+#s0-modulator-card .s0-cmd-line.is-ctrl { color: #ffd57a; }
+#s0-modulator-card .s0-cmd-line.is-hit  { color: #38f2b3; }
+#s0-modulator-card .s0-cmd-line.is-err  { color: #ff6b81; }
+</style>
+<script id="synaps-s0-mod-log-js">(() => {
+  const MAX_LINES = 14;
+  const lines = [];
+  let lastSnapshot = null;
+
+  const ts = () => new Date().toTimeString().slice(0, 8);
+
+  const ensureLogBox = () => {
+    const card = document.getElementById("s0-modulator-card");
+    if (!card) return null;
+    let box = card.querySelector("#s0-cmd-log");
+    if (box) return box;
+    box = document.createElement("div");
+    box.id = "s0-cmd-log";
+    box.className = "s0-cmd-log";
+    box.innerHTML = `<div class="s0-log-hdr"><span>CMD / MOD LOG</span><span id="s0-cmd-log-stats">0 hits</span></div><div id="s0-cmd-log-entries"></div>`;
+    card.appendChild(box);
+    return box;
+  };
+
+  const pushLog = (text, kind = "") => {
+    lines.unshift({ t: ts(), text, kind });
+    if (lines.length > MAX_LINES) lines.length = MAX_LINES;
+    const box = ensureLogBox();
+    const entries = box && box.querySelector("#s0-cmd-log-entries");
+    if (!entries) return;
+    entries.innerHTML = lines.map(l =>
+      `<span class="s0-cmd-line ${l.kind}">[${l.t}] ${l.text}</span>`
+    ).join("");
+  };
+
+  // Eigene /api/s0-auton/control-Aufrufe mitschneiden
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    const isCtrl = url.includes("/api/s0-auton/control") && (init && init.method === "POST");
+    if (isCtrl) {
+      try {
+        const body = typeof init.body === "string" ? init.body : "";
+        pushLog(`POST control ${body.slice(0, 120)}`, "is-ctrl");
+      } catch (_) {}
+    }
+    try {
+      const res = await origFetch(input, init);
+      if (isCtrl) pushLog(`CTRL -> HTTP ${res.status}`, res.ok ? "is-ctrl" : "is-err");
+      return res;
+    } catch (err) {
+      if (isCtrl) pushLog(`CTRL ERR ${err && err.message || err}`, "is-err");
+      throw err;
+    }
+  };
+
+  const norm = s => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+  const pollDiff = async () => {
+    ensureLogBox();
+    try {
+      const r = await origFetch("/api/s0-auton/status", { cache: "no-store" });
+      if (!r.ok) {
+        pushLog(`STATUS HTTP ${r.status}`, "is-err");
+        return;
+      }
+      const d = await r.json();
+      const params = d.params || {};
+      const ep = d.episode_id ?? "?";
+      const enabled = Boolean(d.enabled ?? true);
+
+      const root = document.getElementById("synaps-col-left") || document;
+      const sliders = Array.from(root.querySelectorAll('input[type="range"]'));
+      let matched = 0;
+      const changed = [];
+
+      for (const [k, raw] of Object.entries(params)) {
+        const val = Number(raw);
+        if (!Number.isFinite(val)) continue;
+        const nk = norm(k);
+        const hit = sliders.find(inp => {
+          const row = inp.closest(".vmix-row, tr, li, div, section") || inp.parentElement;
+          const lbl = norm([inp.name, inp.id, inp.dataset.param, row && (row.querySelector("label,span,b")?.textContent || row.textContent?.slice(0, 32))].join(" "));
+          return lbl && (lbl === nk || lbl.includes(nk) || nk.includes(lbl));
+        });
+        if (hit) matched += 1;
+
+        const prev = lastSnapshot && lastSnapshot[k];
+        if (prev === undefined || Math.abs(prev - val) > 0.005) {
+          changed.push(`${(window.autonParamLabel ? window.autonParamLabel(k) : k)}=${Number.isInteger(val) ? val : val.toFixed(3)}`);
+        }
+      }
+
+      const statsEl = document.getElementById("s0-cmd-log-stats");
+      if (statsEl) statsEl.textContent = `ep:${ep} · ${enabled ? "ON" : "OFF"} · ${matched}/${Object.keys(params).length} fader`;
+
+      if (changed.length) {
+        pushLog(`ep#${ep} ${changed.slice(0, 4).join(" ")}`, matched ? "is-hit" : "");
+      }
+      lastSnapshot = { ...params };
+    } catch (e) {
+      pushLog(`POLL ERR ${e && e.message || e}`, "is-err");
+    }
+  };
+
+  const boot = () => {
+    ensureLogBox();
+    pushLog("mod log ready", "is-hit");
+    pollDiff();
+    setInterval(pollDiff, 1500);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})();</script>
+<script id="synaps-s0-swap-sync-js">(() => {
+  const push = (text, kind = "is-ctrl") => {
+    const entries = document.getElementById("s0-cmd-log-entries");
+    if (!entries) return;
+    const t = new Date().toTimeString().slice(0, 8);
+    const span = document.createElement("span");
+    span.className = `s0-cmd-line ${kind}`;
+    span.textContent = `[${t}] ${text}`;
+    entries.prepend(span);
+    while (entries.children.length > 14) entries.lastElementChild.remove();
+  };
+
+  let lastMod = null;
+
+  // Swap-/Policy-POSTs und Select-Wechsel im Log + Re-Sync sichtbar machen
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    const method = (init && init.method) || "GET";
+    if (method === "POST" && /swap|module|policy|preset|bundle/i.test(url)) {
+      push(`POST ${url} ${(init.body || "").toString().slice(0, 90)}`, "is-ctrl");
+    }
+    const res = await origFetch(input, init);
+    if (method === "POST" && /swap|module|policy|preset|bundle/i.test(url)) {
+      push(`SWAP -> HTTP ${res.status}`, res.ok ? "is-hit" : "is-err");
+    }
+    return res;
+  };
+
+  const bindSelects = () => {
+    const col = document.getElementById("synaps-col-left");
+    if (!col) return;
+    col.querySelectorAll("select").forEach(sel => {
+      if (sel.dataset.s0SwapBound) return;
+      sel.dataset.s0SwapBound = "1";
+      sel.addEventListener("change", () => {
+        push(`UI select -> ${sel.value}`, "is-ctrl");
+        setTimeout(() => origFetch("/api/s0-auton/status", { cache: "no-store" }).catch(() => {}), 250);
+      });
+    });
+  };
+
+  const watchModule = async () => {
+    bindSelects();
+    try {
+      const r = await origFetch("/api/s0-auton/status", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const mod = d.module || d.active_module || d.s0_module || d.bundle || null;
+      if (mod && mod !== lastMod) {
+        if (lastMod !== null) push(`MOD SWAP ${lastMod} -> ${mod}`, "is-hit");
+        lastMod = mod;
+        const col = document.getElementById("synaps-col-left");
+        const sel = col && Array.from(col.querySelectorAll("select")).find(s =>
+          Array.from(s.options).some(o => o.value === mod || o.textContent.trim() === mod)
+        );
+        if (sel && sel.value !== mod && document.activeElement !== sel) {
+          sel.value = mod;
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
+    } catch (_) {}
+  };
+
+  const boot = () => {
+    bindSelects();
+    watchModule();
+    setInterval(watchModule, 1200);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})();</script>
+<script id="synaps-s0-bundle-swap-js">(() => {
+  const push = (text, kind = "is-ctrl") => {
+    const entries = document.getElementById("s0-cmd-log-entries");
+    if (!entries) return;
+    const t = new Date().toTimeString().slice(0, 8);
+    const span = document.createElement("span");
+    span.className = `s0-cmd-line ${kind}`;
+    span.textContent = `[${t}] ${text}`;
+    entries.prepend(span);
+    while (entries.children.length > 14) entries.lastElementChild.remove();
+  };
+
+  const bundleName = (b) => {
+    if (!b || typeof b !== "string") return null;
+    const base = b.split("/").pop() || b;
+    return base.replace(/\.synapsdsp$/i, "");
+  };
+
+  let lastBundle = null;
+
+  const checkBundle = async () => {
+    try {
+      const r = await fetch("/api/s0-auton/status", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const cur = bundleName(d.bundle);
+      if (!cur) return;
+
+      if (lastBundle && cur !== lastBundle) {
+        push(`BUNDLE SWAP ${lastBundle} -> ${cur}`, "is-hit");
+        const col = document.getElementById("synaps-col-left");
+        const sel = col && Array.from(col.querySelectorAll("select")).find(s =>
+          Array.from(s.options).some(o => o.value === cur || o.value.includes(cur) || o.textContent.includes(cur))
+        );
+        if (sel && document.activeElement !== sel) {
+          const opt = Array.from(sel.options).find(o => o.value === cur || o.value.includes(cur) || o.textContent.includes(cur));
+          if (opt && sel.value !== opt.value) {
+            sel.value = opt.value;
+            sel.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+      }
+      lastBundle = cur;
+
+      const stats = document.getElementById("s0-cmd-log-stats");
+      if (stats && !stats.textContent.includes(cur)) {
+        stats.textContent = `${cur} · ${stats.textContent}`;
+      }
+    } catch (_) {}
+  };
+
+  const boot = () => {
+    checkBundle();
+    setInterval(checkBundle, 1200);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
+  else boot();
+})();</script>
+/* SYNAPS_HEADER_LEDS_V1 */
+<style>
+  .sn-led-bar { display:inline-flex; align-items:center; gap:6px; margin-left:auto; flex-wrap:nowrap; font-size:10px; letter-spacing:.04em; white-space:nowrap; }
+  .sn-led-item { display:inline-flex; align-items:center; gap:4px; padding:1px 6px; border-radius:999px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.12); }
+  .sn-led { width:7px; height:7px; border-radius:50%; background:#475569; box-shadow:0 0 0 1px rgba(0,0,0,.4); }
+  .sn-led.is-on.is-green { background:#22c55e; box-shadow:0 0 8px #22c55e; animation:snPulse 1.4s infinite; }
+  .sn-led.is-on.is-amber { background:#f59e0b; box-shadow:0 0 8px #f59e0b; }
+  .sn-led.is-on.is-red { background:#ef4444; box-shadow:0 0 10px #ef4444; animation:snPulse .55s infinite; }
+  .s0-chip.is-auto { border-style:dashed; opacity:.92; }
+  @keyframes snPulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.45; transform:scale(.82); } }
+</style>
+<script>
+(() => {
+  let latestLocks = new Set();
+  let syncInFlight = false;
+
+  const findHeaderTarget = () => {
+    const candidates = [
+      ".topbar", ".top-bar", ".synaps-header", ".hdr-bar",
+      "header .row", "header > div", "header"
+    ];
+    for (const sel of candidates) {
+      const el = document.querySelector(sel);
+      if (el) return el;
+    }
+    return document.body.firstElementChild;
+  };
+
+  const ensureBar = () => {
+    const bar = document.getElementById("sn-header-leds");
+    const target = findHeaderTarget();
+    if (!target) return null;
+    if (!bar) {
+      const el = document.createElement("span");
+      el.id = "sn-header-leds";
+      el.className = "sn-led-bar";
+      el.innerHTML = `
+        <span class="sn-led-item"><i id="led-auton" class="sn-led"></i><b>AUTON</b></span>
+        <span class="sn-led-item"><i id="led-lock" class="sn-led"></i><b>LOCK</b><span id="led-lock-cnt">0/0</span></span>
+        <span class="sn-led-item"><i id="led-bridge" class="sn-led"></i><b>BRIDGE</b><span id="led-age">-</span></span>
+        <span class="sn-led-item"><i id="led-guard" class="sn-led"></i><b>GUARD</b></span>
+        <span class="sn-led-item" id="led-owner">OWNER:MAN</span>
+      `;
+      target.appendChild(el);
+      return el;
+    }
+    if (bar.parentElement !== target) {
+      target.appendChild(bar);
+    }
+    return bar;
+  };
+
+  const setLed = (id, active, cls) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = "sn-led" + (active ? ` is-on ${cls}` : "");
+  };
+
+  const applyLockVisuals = (locksArr, ownerStr) => {
+    const lockSet = new Set(locksArr);
+    const chips = Array.from(document.querySelectorAll("#s0-auton-params .s0-chip[data-param]"));
+    chips.forEach(chip => {
+      const k = chip.getAttribute("data-param");
+      const isLocked = lockSet.has(k);
+      chip.classList.toggle("is-locked", isLocked);
+      chip.classList.toggle("is-auto", ownerStr === "autonomous" && !isLocked);
+    });
+    const cnt = document.getElementById("led-lock-cnt");
+    if (cnt) {
+      const total = chips.length || locksArr.length || 0;
+      cnt.textContent = `${locksArr.length}/${total}`;
+    }
+    setLed("led-lock", locksArr.length > 0, "is-amber");
+  };
+
+  const pushLocksToControl = async (locksArr) => {
+    if (syncInFlight) return;
+    syncInFlight = true;
+    try {
+      const r = await fetch("/api/s0-auton/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locked_params: Array.from(new Set(locksArr)).sort() }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        const merged = Array.isArray(d.locks_merged) ? d.locks_merged : (Array.isArray(d.locked_params) ? d.locked_params : locksArr);
+        latestLocks = new Set(merged);
+        applyLockVisuals(merged, String(d.owner || "manual"));
+      }
+    } catch (_) {
+    } finally {
+      syncInFlight = false;
+    }
+  };
+
+  const bindChipLockSync = () => {
+    const container = document.getElementById("s0-auton-params");
+    if (!container || container.dataset.snLockBound === "1") return;
+    container.dataset.snLockBound = "1";
+    container.addEventListener("click", (ev) => {
+      const chip = ev.target.closest(".s0-chip[data-param]");
+      if (!chip) return;
+      const key = chip.getAttribute("data-param");
+      if (!key) return;
+      const next = new Set(latestLocks);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      latestLocks = next;
+      const arr = Array.from(next).sort();
+      const ownerEl = document.getElementById("led-owner");
+      const ownerStr = (ownerEl && ownerEl.textContent.includes("AUTONOMOUS")) ? "autonomous" : "manual";
+      applyLockVisuals(arr, ownerStr);
+      void pushLocksToControl(arr);
+    }, true);
+  };
+
+  const pollLeds = async () => {
+    ensureBar();
+    bindChipLockSync();
+    try {
+      const r = await fetch("/api/s0-auton/status", { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json();
+      const owner = String(d.owner || "manual");
+      const age = Number(d.state_age_sec ?? 99);
+      const locks = Array.isArray(d.locks_merged) ? d.locks_merged : (Array.isArray(d.locked_params) ? d.locked_params : []);
+      const guard = Boolean(d.last_guardrail);
+
+      latestLocks = new Set(locks);
+      setLed("led-auton", owner === "autonomous", "is-green");
+      setLed("led-bridge", age < 15.0, age < 15.0 ? "is-green" : "is-red");
+      setLed("led-guard", guard, "is-red");
+
+      const ageEl = document.getElementById("led-age");
+      if (ageEl) ageEl.textContent = `${age.toFixed(1)}s`;
+      const ownEl = document.getElementById("led-owner");
+      if (ownEl) ownEl.textContent = `OWNER:${owner.toUpperCase()}`;
+
+      applyLockVisuals(locks, owner);
+    } catch (_) {}
+  };
+
+  window.addEventListener("DOMContentLoaded", () => {
+    ensureBar();
+    bindChipLockSync();
+    pollLeds();
+    setInterval(pollLeds, 1000);
+  });
+})();
+</script>
+/* /SYNAPS_HEADER_LEDS_V1 */
+
 </body>
 </html>
