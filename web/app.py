@@ -1081,6 +1081,32 @@ def create_app(runner) -> FastAPI:
         data = await req.json()
         if not isinstance(data, dict) or not data.get("param_id"):
             return {"ok": False, "error": "param_id required"}
+        _pid = str(data["param_id"]).strip()
+        if _pid == "hydro_density":
+            return {"ok": False, "blocked": True, "param_id": _pid, "reason": "not_in_manifest"}
+        try:
+            import json as _mjson
+            from pathlib import Path as _MPath
+            _ov = _MPath("/opt/synapsNEURO/.slot_overrides.json")
+            _b = ""
+            if _ov.is_file():
+                _d = _mjson.loads(_ov.read_text(encoding="utf-8"))
+                _b = str(((_d.get("slots") or {}).get("s0") or {}).get("bundle") or "")
+            if _b:
+                _mp = _MPath(_b)
+                _mf = _mp / "manifest.json" if _mp.is_dir() else _mp.with_suffix(".json")
+                if _mf.is_file():
+                    _md = _mjson.loads(_mf.read_text(encoding="utf-8"))
+                    _raw = _md.get("params")
+                    _allowed = set()
+                    if isinstance(_raw, dict):
+                        _allowed = {str(k) for k in _raw.keys()}
+                    elif isinstance(_raw, list):
+                        _allowed = {str(it.get("id") or it.get("name")) for it in _raw if isinstance(it, dict) and (it.get("id") or it.get("name"))}
+                    if _allowed and _pid not in _allowed:
+                        return {"ok": False, "blocked": True, "param_id": _pid, "reason": "not_in_manifest"}
+        except Exception:
+            pass
         cmd = {"cmd": "set_param", "slot_id": "s0", "param_id": str(data["param_id"]), "value": float(data.get("value", 0.0))}
         sock = _psock.socket(_psock.AF_INET, _psock.SOCK_DGRAM)
         sock.settimeout(0.2)
