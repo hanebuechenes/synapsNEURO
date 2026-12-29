@@ -14,3 +14,10 @@ synaps_neuro.db
 .brain_decision_status.json
 .master_gain.json
 .slot_overrides.json
+.backups/
+renderer/build/
+renderer_v2/
+storage/archive/
+storage/jobs/
+.last_slot_s0.json
+.slot_locks.json
